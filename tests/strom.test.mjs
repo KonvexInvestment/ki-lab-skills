@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 import test from "node:test";
-import { PLUGIN } from "./hilfen.mjs";
-
-const { stromLesen, strukturAusAntwort, werkzeugBilanz } = await import(path.join(PLUGIN, "scripts", "lib", "agy-strom.mjs"));
+import { stromLesen, strukturAusAntwort, werkzeugBilanz } from "../plugins/gemini/scripts/lib/agy-strom.mjs";
 
 const SPERRE = "permission check failed: Permission denied for x. Matches user-configured deny rule.";
 
