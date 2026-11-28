@@ -1,0 +1,18 @@
+{
+  "name": "ki-lab-skills",
+  "owner": {
+    "name": "Konvex Investment",
+    "url": "https://konvexinvestment.de/ki-lab/"
+  },
+  "metadata": {
+    "description": "Skills für Claude Code aus dem Konvex KI-Lab."
+  },
+  "plugins": [
+    {
+      "name": "gemini",
+      "source": "./plugins/gemini",
+      "description": "Gemini als zweites Code-Review in Claude Code über die Antigravity CLI (agy), nur lesend.",
+      "version": "1.0.0"
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+name: Prüfung
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: venv für den macOS-Rechenweg
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          PY=/opt/homebrew/bin/python3
+          [ -x "$PY" ] || PY=/usr/bin/python3
+          "$PY" -m venv "$RUNNER_TEMP/venv"
+          echo "GEMINI_TEST_VENV=$RUNNER_TEMP/venv" >> "$GITHUB_ENV"
+
+      - name: Tests mit Pyodide-Ausbruchsprobe
+        env:
+          GEMINI_TEST_PYODIDE: "1"
+        run: node --test "tests/*.test.mjs"

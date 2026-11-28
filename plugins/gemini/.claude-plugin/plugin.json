@@ -1,0 +1,12 @@
+{
+  "name": "gemini",
+  "version": "1.0.0",
+  "description": "Gemini als zweites Code-Review vor dem Merge über die Antigravity CLI (agy). Gemini liest nur einen Export des Commits und rechnet in einer abgeschotteten Python-Umgebung.",
+  "author": {
+    "name": "Konvex Investment",
+    "url": "https://konvexinvestment.de/ki-lab/"
+  },
+  "homepage": "https://github.com/KonvexInvestment/ki-lab-skills",
+  "repository": "https://github.com/KonvexInvestment/ki-lab-skills",
+  "license": "Apache-2.0"
+}

@@ -1,0 +1,41 @@
+(version 1)
+; Sperrprofil für den venv-Rechenweg des Gemini-Review unter macOS (sandbox-exec).
+; Parameter: RUN (Laufordner, lesbar), RECHNEN (Rechenordner, schreibbar), VENV (Projekt-venv, lesbar).
+; Gemessen am 21.11.2026: Home, externe Volumes, /private/tmp und /private/var/folders gesperrt;
+; Netz aus; Schlüsselbund-Dienst und Werkzeuge für Schlüsselbund, AppleScript und Zwischenablage gesperrt.
+(allow default)
+(deny network*)
+(deny file-read* file-write*
+  (subpath "/Users")
+  (subpath "/Volumes")
+  (subpath "/private/tmp")
+  (subpath "/private/var/folders"))
+(deny file-write*)
+(allow file-write*
+  (subpath (param "RECHNEN"))
+  (literal "/dev/null")
+  (literal "/dev/tty")
+  (literal "/dev/dtracehelper")
+  (subpath "/dev/fd"))
+(allow file-read*
+  (subpath (param "RUN"))
+  (subpath (param "VENV")))
+; Nur Metadaten (stat, realpath der Elternordner), keine Ordnerlisten und keine Dateiinhalte.
+(allow file-read-metadata)
+(deny process-exec
+  (literal "/usr/bin/security")
+  (literal "/usr/bin/osascript")
+  (literal "/usr/bin/open")
+  (literal "/usr/sbin/screencapture")
+  (literal "/usr/bin/pbpaste")
+  (literal "/usr/bin/pbcopy")
+  (literal "/usr/bin/curl")
+  (literal "/usr/bin/ssh")
+  (literal "/usr/bin/scp")
+  (literal "/usr/bin/git"))
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.security.agent")
+  (global-name "com.apple.pasteboard.1"))
+(deny appleevent-send)
