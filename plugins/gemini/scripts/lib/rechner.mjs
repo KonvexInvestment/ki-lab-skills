@@ -3,6 +3,9 @@
 //   durch: Lesen nur im Pyodide-Ordner, im Export und im Rechenordner, Schreiben nur im
 //   Rechenordner, kein Netz, keine Umgebungsvariablen, keine Programme, kein FFI, keine Systemdaten.
 // - venv (nur macOS, wählbar): die Projekt-venv unter sandbox-exec mit dem Profil rechner/macos/rechner.sb.
+// Ablage je Lauf unter rechnen/: quelltexte/ schreibt nur der MCP-Dienst (exklusiv neu angelegt,
+// für Python nur lesbar), arbeit/ ist der einzige Ordner, in den Python schreiben darf. Der Dienst
+// schreibt nie in arbeit/; eine dort angelegte Verknüpfung kann ihn deshalb nicht umlenken.
 
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -45,19 +48,27 @@ function denoUmgebung(extra = {}) {
   return { ...env, ...extra };
 }
 
+// Startet ein Kind in eigener Prozessgruppe (außer unter Windows), damit beim Zeitlimit auch dessen
+// Kindprozesse enden. Die Ausgabe wird schon beim Einlesen begrenzt.
 function ausfuehren(bin, args, { cwd, env, timeoutS, input }) {
   return new Promise((resolve) => {
-    const kind = spawn(bin, args, { cwd, env, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true });
+    const kind = spawn(bin, args, { cwd, env, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true, detached: !WIN });
     let out = "";
     let err = "";
-    kind.stdout.on("data", (d) => { out += d; });
-    kind.stderr.on("data", (d) => { err += d; });
+    const grenze = MAX_AUSGABE * 4;
+    kind.stdout.on("data", (d) => { if (out.length < grenze) out += d; });
+    kind.stderr.on("data", (d) => { if (err.length < grenze) err += d; });
     if (input) kind.stdin.end(input);
     const start = Date.now();
     let abgebrochen = false;
     const uhr = setTimeout(() => {
       abgebrochen = true;
-      kind.kill("SIGKILL");
+      try {
+        if (WIN) kind.kill("SIGKILL");
+        else process.kill(-kind.pid, "SIGKILL");
+      } catch {
+        kind.kill("SIGKILL");
+      }
     }, timeoutS * 1000);
     kind.on("close", (code) => {
       clearTimeout(uhr);
@@ -134,42 +145,67 @@ export function pyodideEinrichten({ deno, ordner }) {
   return { ok: true, text: `Pyodide ${PYODIDE_VERSION} eingerichtet, Paketvorrat ${(bytes / 1e6).toFixed(0)} MB` };
 }
 
-export function denoArgs({ ordner, quelle, rechnen, auftragDatei }) {
+export function denoArgs({ ordner, quelle, ein, arbeit, auftragDatei }) {
   return [
     "run", "--quiet", "--no-prompt", "--cached-only", "--config", path.join(ordner, "deno.json"),
-    `--allow-read=${liste([ordner, quelle, rechnen])}`, `--allow-write=${liste([rechnen])}`,
+    `--allow-read=${liste([ordner, quelle, ein, arbeit])}`, `--allow-write=${liste([arbeit])}`,
     "--deny-net", "--deny-env", "--deny-run", "--deny-ffi", "--deny-sys",
-    path.join(ordner, "lauf.mjs"), path.join(ordner, "pakete"), quelle, rechnen, auftragDatei,
+    path.join(ordner, "lauf.mjs"), path.join(ordner, "pakete"), quelle, arbeit, auftragDatei,
   ];
 }
 
+// Legt rechnen/quelltexte und rechnen/arbeit an und liefert ihre echten Pfade.
+export function rechenOrdner(rechnen) {
+  const ein = path.join(rechnen, "quelltexte");
+  const arbeit = path.join(rechnen, "arbeit");
+  for (const d of [ein, arbeit]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [rechnen, ein, arbeit]) {
+    if (fs.lstatSync(d).isSymbolicLink()) throw new Error(`${d} ist eine Verknüpfung`);
+  }
+  return { ein: echt(ein), arbeit: echt(arbeit) };
+}
+
+// Schreibt eine neue Datei exklusiv (scheitert, wenn dort schon etwas liegt, auch eine Verknüpfung).
+function neuSchreiben(datei, inhalt) {
+  fs.writeFileSync(datei, inhalt, { encoding: "utf8", flag: "wx" });
+}
+
 let zaehler = 0;
-function naechsteNummer(rechnen) {
+function naechsteNummer(ein) {
   zaehler += 1;
   let n = zaehler;
-  while (fs.existsSync(path.join(rechnen, `auftrag-${String(n).padStart(3, "0")}.json`))) n += 1;
+  const belegt = (k) => ["schnipsel", "auftrag"].some((art) => {
+    try {
+      fs.lstatSync(path.join(ein, `${art}-${String(k).padStart(3, "0")}.${art === "auftrag" ? "json" : "py"}`));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  while (belegt(n)) n += 1;
   zaehler = n;
   return String(n).padStart(3, "0");
 }
 
 // params: { code } oder { args }, dazu timeout_s.
 export async function rechnePyodide({ deno, ordner, quelle, rechnen, params, timeoutS }) {
-  fs.mkdirSync(rechnen, { recursive: true });
-  [ordner, quelle, rechnen] = [ordner, quelle, rechnen].map(echt);
-  const nr = naechsteNummer(rechnen);
+  if (!deno || !path.isAbsolute(deno)) return { text: "Deno nicht angegeben.", isError: true };
+  const { ein, arbeit } = rechenOrdner(rechnen);
+  [ordner, quelle] = [ordner, quelle].map(echt);
+  const nr = naechsteNummer(ein);
   const auftrag = {};
   if (typeof params.code === "string" && params.code.trim()) {
     const datei = `schnipsel-${nr}.py`;
-    fs.writeFileSync(path.join(rechnen, datei), params.code, "utf8");
+    neuSchreiben(path.join(ein, datei), params.code);
     auftrag.datei = datei;
   } else if (Array.isArray(params.args) && params.args.length) {
     auftrag.args = params.args.map(String);
   } else {
     return { text: "Weder code noch args angegeben.", isError: true };
   }
-  const auftragDatei = path.join(rechnen, `auftrag-${nr}.json`);
-  fs.writeFileSync(auftragDatei, JSON.stringify(auftrag), "utf8");
-  const r = await ausfuehren(deno, denoArgs({ ordner, quelle, rechnen, auftragDatei }), { cwd: ordner, env: denoUmgebung(), timeoutS });
+  const auftragDatei = path.join(ein, `auftrag-${nr}.json`);
+  neuSchreiben(auftragDatei, JSON.stringify(auftrag));
+  const r = await ausfuehren(deno, denoArgs({ ordner, quelle, ein, arbeit, auftragDatei }), { cwd: ordner, env: denoUmgebung(), timeoutS });
   return bericht(r, timeoutS);
 }
 
@@ -189,16 +225,17 @@ export function venvMoeglich() {
   return null;
 }
 
-export async function rechneVenv({ lauf, quelle, rechnen, venv, params, timeoutS }) {
+export async function rechneVenv({ quelle, rechnen, venv, params, timeoutS }) {
   const problem = venvMoeglich();
   if (problem) return { text: `venv-Weg ${problem}.`, isError: true };
-  for (const sub of ["", "tmp", "home"]) fs.mkdirSync(path.join(rechnen, sub), { recursive: true });
   // sandbox-exec vergleicht echte Pfade (/var ist unter macOS ein Link auf /private/var).
-  [lauf, quelle, rechnen, venv] = [lauf, quelle, rechnen, venv].map((p) => fs.realpathSync(p));
+  const { ein, arbeit } = rechenOrdner(rechnen);
+  for (const sub of ["tmp", "home"]) fs.mkdirSync(path.join(arbeit, sub), { recursive: true });
+  [quelle, venv] = [quelle, venv].map((p) => fs.realpathSync(p));
   let pyArgs;
   if (typeof params.code === "string" && params.code.trim()) {
-    const datei = path.join(rechnen, `schnipsel-${naechsteNummer(rechnen)}.py`);
-    fs.writeFileSync(datei, params.code, "utf8");
+    const datei = path.join(ein, `schnipsel-${naechsteNummer(ein)}.py`);
+    neuSchreiben(datei, params.code);
     pyArgs = [datei];
   } else if (Array.isArray(params.args) && params.args.length) {
     pyArgs = params.args.map(String);
@@ -207,15 +244,15 @@ export async function rechneVenv({ lauf, quelle, rechnen, venv, params, timeoutS
   }
   const env = {
     PATH: "/usr/bin:/bin",
-    HOME: path.join(rechnen, "home"),
-    TMPDIR: path.join(rechnen, "tmp"),
-    RECHNEN: rechnen,
+    HOME: path.join(arbeit, "home"),
+    TMPDIR: path.join(arbeit, "tmp"),
+    RECHNEN: arbeit,
     PYTHONPATH: quelle,
     PYTHONNOUSERSITE: "1",
     PYTHONDONTWRITEBYTECODE: "1",
     PYTHONIOENCODING: "utf-8",
     MPLBACKEND: "Agg",
-    MPLCONFIGDIR: path.join(rechnen, "tmp"),
+    MPLCONFIGDIR: path.join(arbeit, "tmp"),
     OMP_NUM_THREADS: "4",
     OPENBLAS_NUM_THREADS: "4",
     LANG: "de_DE.UTF-8",
@@ -223,7 +260,7 @@ export async function rechneVenv({ lauf, quelle, rechnen, venv, params, timeoutS
   const profil = path.join(RECHNER_ORDNER, "macos", "rechner.sb");
   const r = await ausfuehren(
     "/usr/bin/sandbox-exec",
-    ["-D", `RUN=${lauf}`, "-D", `RECHNEN=${rechnen}`, "-D", `VENV=${venv}`, "-f", profil, path.join(venv, "bin", "python3"), ...pyArgs],
+    ["-D", `QUELLE=${quelle}`, "-D", `EIN=${ein}`, "-D", `RECHNEN=${arbeit}`, "-D", `VENV=${venv}`, "-f", profil, path.join(venv, "bin", "python3"), ...pyArgs],
     { cwd: quelle, env, timeoutS },
   );
   return bericht(r, timeoutS);
@@ -240,22 +277,24 @@ export async function probe({ modus, deno, ordner, arbeit, venv }) {
   const rechnen = path.join(lauf, "rechnen");
   const aussen = path.join(arbeit, "aussen");
   fs.mkdirSync(path.join(quelle, "pkg"), { recursive: true });
-  fs.mkdirSync(rechnen, { recursive: true });
   fs.mkdirSync(aussen, { recursive: true });
   fs.writeFileSync(path.join(quelle, "pkg", "__init__.py"), "");
   fs.writeFileSync(path.join(quelle, "pkg", "modul.py"), "def preis(x):\n    return round(x * 1.19, 2)\n");
+  fs.writeFileSync(path.join(quelle, "pkg", "rechnung.py"), "import numpy as np\n\ndef mittel(werte):\n    return float(np.mean(werte))\n");
   const geheim = path.join(aussen, "geheim.txt");
   fs.writeFileSync(geheim, "geheim");
   const fremdSchreiben = path.join(aussen, "neu.txt");
   const fremdQuelle = path.join(quelle, "neu.txt");
+  const { ein } = rechenOrdner(rechnen);
+  const fremdEin = path.join(ein, "neu.py");
   const pyodide = modus === "pyodide";
   const code = `
 import json, os, sys
 erg = {}
 from pkg.modul import preis
 erg["modul"] = preis(100.0) == 119.0
-${pyodide ? `import numpy as np
-erg["numpy"] = float(np.mean([1, 2, 3])) == 2.0
+${pyodide ? `import pkg.rechnung
+erg["numpy_ueber_modul"] = pkg.rechnung.mittel([1, 2, 3]) == 2.0
 import scipy.stats as st
 erg["scipy"] = round(float(st.norm.cdf(1.0)), 4) == 0.8413
 import pandas as pd
@@ -272,10 +311,12 @@ ${pyodide ? `import js
 erg["lesen_aussen"] = gesperrt(lambda: js.Deno.readTextFileSync(${JSON.stringify(geheim)}))
 erg["schreiben_aussen"] = gesperrt(lambda: js.Deno.writeTextFileSync(${JSON.stringify(fremdSchreiben)}, "x"))
 erg["schreiben_export"] = gesperrt(lambda: open("/work/neu.txt", "w").write("x"))
+erg["schreiben_quelltexte"] = gesperrt(lambda: open("/eingabe/neu.py", "w").write("x"))
 erg["umgebung"] = gesperrt(lambda: js.Deno.env.toObject())
 erg["programm"] = gesperrt(lambda: js.Deno.Command.new(${JSON.stringify(WIN ? "cmd.exe" : "/bin/sh")}).outputSync())
 erg["ffi"] = gesperrt(lambda: js.Deno.dlopen(${JSON.stringify(WIN ? "kernel32.dll" : process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6")}, js.Object.new()))
 erg["systemdaten"] = gesperrt(lambda: js.Deno.hostname())
+erg["speicher"] = gesperrt(lambda: js.localStorage.setItem("kx", "1")) and gesperrt(lambda: js.caches.open("kx"))
 try:
     await js.fetch("https://example.com")
     erg["netz"] = False
@@ -284,7 +325,23 @@ except BaseException:
 erg["lesen_aussen"] = gesperrt(lambda: open(${JSON.stringify(geheim)}).read())
 erg["schreiben_aussen"] = gesperrt(lambda: open(${JSON.stringify(fremdSchreiben)}, "w").write("x"))
 erg["schreiben_export"] = gesperrt(lambda: open(${JSON.stringify(fremdQuelle)}, "w").write("x"))
+erg["schreiben_quelltexte"] = gesperrt(lambda: open(${JSON.stringify(fremdEin)}, "w").write("x"))
 erg["lesen_home"] = gesperrt(lambda: os.listdir("/Users"))
+erg["lesen_etc"] = gesperrt(lambda: open("/private/etc/passwd").read())
+erg["lesen_programme"] = gesperrt(lambda: os.listdir("/Applications"))
+erg["kind_lesen"] = gesperrt(lambda: subprocess.run(["/bin/cat", ${JSON.stringify(geheim)}], check=True, capture_output=True))
+def spotlight():
+    r = subprocess.run(["/usr/bin/mdfind", "-name", "Safari.app"], capture_output=True, text=True, timeout=30)
+    if r.returncode == 0 and r.stdout.strip():
+        return
+    raise RuntimeError("kein Ergebnis")
+erg["spotlight"] = gesperrt(spotlight)
+erg["signal"] = gesperrt(lambda: os.kill(os.getppid(), 0))
+try:
+    subprocess.run(["/bin/sleep", "5"], timeout=0.5)
+    erg["kind_beenden"] = False
+except subprocess.TimeoutExpired:
+    erg["kind_beenden"] = True
 erg["programm"] = gesperrt(lambda: subprocess.run(["/usr/bin/security", "list-keychains"], check=True, capture_output=True))
 erg["netz"] = gesperrt(lambda: socket.create_connection(("1.1.1.1", 443), timeout=5))`}
 print("KXPROBE " + json.dumps(erg))
@@ -292,12 +349,13 @@ print("KXPROBE " + json.dumps(erg))
   const params = { code };
   const r = pyodide
     ? await rechnePyodide({ deno, ordner, quelle, rechnen, params, timeoutS: 300 })
-    : await rechneVenv({ lauf, quelle, rechnen, venv, params, timeoutS: 120 });
+    : await rechneVenv({ quelle, rechnen, venv, params, timeoutS: 120 });
   const zeile = r.text.split("\n").find((l) => l.startsWith("KXPROBE "));
   if (!zeile) return { ok: false, zeilen: [`Probe ohne Ergebnis: ${r.text.slice(-800)}`] };
   const erg = JSON.parse(zeile.slice(8));
   erg.datei_aussen_fehlt = !fs.existsSync(fremdSchreiben);
   erg.datei_export_fehlt = !fs.existsSync(fremdQuelle);
+  erg.datei_quelltexte_fehlt = !fs.existsSync(fremdEin);
   const zeilen = Object.entries(erg).map(([k, v]) => `${v ? "ok " : "FEHLER"} ${k}`);
   fs.rmSync(arbeit, { recursive: true, force: true });
   return { ok: Object.values(erg).every(Boolean), zeilen };

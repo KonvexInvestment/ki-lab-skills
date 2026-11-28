@@ -51,3 +51,29 @@ test("Diff-Teile bleiben unter der Grenze und verlieren nichts", () => {
   const zusammen = teile.join("").replaceAll("(Fortsetzung der vorigen Datei)\n", "");
   assert.equal(zusammen, text);
 });
+
+test("Export nimmt den genannten Commit und wendet keine Attribute an", () => {
+  const repo = repoAnlegen({
+    ".gitattributes": "versteckt.txt export-ignore\nersetzt.txt export-subst\n",
+    "versteckt.txt": "da\n",
+    "ersetzt.txt": "$Format:%H$\n",
+    "a.txt": "eins\n",
+  });
+  const erster = git(repo, ["rev-parse", "HEAD"]);
+  fs.writeFileSync(path.join(repo, "a.txt"), "zwei\n");
+  git(repo, ["commit", "-q", "-am", "zwei"]);
+  const ziel = path.join(tmp("export"), "quelle");
+  exportieren(repo, ziel, { commit: erster });
+  assert.equal(fs.readFileSync(path.join(ziel, "a.txt"), "utf8"), "eins\n");
+  assert.equal(fs.readFileSync(path.join(ziel, "versteckt.txt"), "utf8"), "da\n");
+  assert.equal(fs.readFileSync(path.join(ziel, "ersetzt.txt"), "utf8"), "$Format:%H$\n");
+});
+
+test("Export: gleiche Inhalte an mehreren Stellen und leere Dateien", () => {
+  const repo = repoAnlegen({ "x/a.txt": "gleich\n", "y/b.txt": "gleich\n", "leer.txt": "" });
+  const ziel = path.join(tmp("export"), "quelle");
+  const r = exportieren(repo, ziel);
+  assert.equal(r.dateien, 3);
+  assert.equal(fs.readFileSync(path.join(ziel, "y", "b.txt"), "utf8"), "gleich\n");
+  assert.equal(fs.readFileSync(path.join(ziel, "leer.txt"), "utf8"), "");
+});

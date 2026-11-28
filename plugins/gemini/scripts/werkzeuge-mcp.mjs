@@ -113,10 +113,10 @@ async function python(params) {
   const quelle = path.join(LAUF, "quelle");
   const rechnen = path.join(LAUF, "rechnen");
   if (RECHNEN === "pyodide") {
-    return rechnePyodide({ deno: process.env.GEMINI_REVIEW_DENO || "deno", ordner: process.env.GEMINI_REVIEW_PYODIDE, quelle, rechnen, params, timeoutS });
+    return rechnePyodide({ deno: process.env.GEMINI_REVIEW_DENO || "", ordner: process.env.GEMINI_REVIEW_PYODIDE, quelle, rechnen, params, timeoutS });
   }
   if (RECHNEN === "venv") {
-    return rechneVenv({ lauf: LAUF, quelle, rechnen, venv: process.env.GEMINI_REVIEW_VENV, params, timeoutS });
+    return rechneVenv({ quelle, rechnen, venv: process.env.GEMINI_REVIEW_VENV, params, timeoutS });
   }
   return { text: "Rechnen ist in diesem Lauf abgeschaltet.", isError: true };
 }

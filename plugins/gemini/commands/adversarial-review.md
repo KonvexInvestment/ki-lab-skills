@@ -12,6 +12,7 @@ Rohargumente:
 `$ARGUMENTS`
 
 Grundregeln:
+- Die Rohargumente gehen als ein einziges Argument in einfachen Anführungszeichen an das Skript (wie unten gezeigt), nie unquotiert und nie in doppelten Anführungszeichen, damit die Shell nichts daraus auswertet. Ein einfaches Anführungszeichen im Text wird dabei als `'\''` geschrieben.
 - Nur Review. Nichts beheben, keine Patches, keine Ankündigung von Änderungen.
 - Den Schwerpunkttext nicht abschwächen oder umschreiben.
 - Die Ausgabe des Skripts unverändert zurückgeben.
@@ -19,6 +20,6 @@ Grundregeln:
 
 Ausführung wie bei `/gemini:review`, mit dem Befehl:
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/gemini-companion.mjs" adversarial-review $ARGUMENTS
+node "${CLAUDE_PLUGIN_ROOT}/scripts/gemini-companion.mjs" adversarial-review '$ARGUMENTS'
 ```
 Ohne `--wait` im Hintergrund starten und nur melden: „Gegnerisches Gemini-Review läuft im Hintergrund. Ergebnis mit `/gemini:result`.“

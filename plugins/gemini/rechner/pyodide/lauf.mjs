@@ -1,10 +1,30 @@
 // Führt einen Rechenauftrag in Pyodide (Python 3.12 als WebAssembly) aus.
 // Start nur über scripts/lib/rechner.mjs mit festen Deno-Rechten: Lesen nur im Pyodide-Ordner,
-// im Export und im Rechenordner, Schreiben nur im Rechenordner, kein Netz, keine
-// Umgebungsvariablen, keine Programme, kein FFI. Pakete kommen nur aus dem lokalen Vorrat.
+// im Export (/work), in den Quelltexten (/eingabe) und im Arbeitsordner (/rechnen), Schreiben nur
+// im Arbeitsordner, kein Netz, keine Umgebungsvariablen, keine Programme, kein FFI. Pakete kommen
+// nur aus dem lokalen Vorrat.
 
 import fsNode from "node:fs";
+import pathNode from "node:path";
 import { loadPyodide } from "npm:pyodide@0.27.7";
+
+// Web-Speicher von Deno (localStorage, Cache API) überdauert den Lauf und braucht keine
+// Dateirechte. Er wird entfernt, bevor Python startet, damit kein Review Daten an ein späteres
+// weitergeben kann.
+for (const name of ["localStorage", "sessionStorage", "caches"]) {
+  try {
+    delete globalThis[name];
+  } catch {
+    // nicht löschbar, unten geprüft
+  }
+  if (globalThis[name] !== undefined) {
+    Object.defineProperty(globalThis, name, { value: undefined, configurable: false, writable: false });
+  }
+  if (globalThis[name] !== undefined) {
+    console.error(`${name} ließ sich nicht abschalten`);
+    Deno.exit(3);
+  }
+}
 
 // Eine Rechtesperre von Deno (NotCapable) kennt das Dateisystem von Pyodide nicht; ohne Übersetzung
 // endet ein gesperrter Schreibversuch mit einem Absturz statt mit PermissionError in Python.
@@ -26,23 +46,30 @@ for (const [name, fn] of Object.entries(fsNode)) {
 }
 
 const VORAB = ["numpy", "scipy", "pandas"];
-const [pakete, quelle, rechnen, auftragDatei] = Deno.args;
+const [pakete, quelle, arbeit, auftragDatei] = Deno.args;
+const ein = pathNode.dirname(auftragDatei);
 const auftrag = JSON.parse(await Deno.readTextFile(auftragDatei));
 const still = { messageCallback: () => {}, errorCallback: (m) => console.error(m) };
 
 const py = await loadPyodide({ packageCacheDir: pakete });
+// Der Vorrat wird geladen, sobald der Schnipsel etwas außerhalb der Standardbibliothek importiert,
+// auch ein Modul des Repos (das seinerseits numpy brauchen kann). Nur reine Standardbibliothek
+// startet ohne ihn.
 let laden = VORAB;
 if (typeof auftrag.datei === "string") {
-  const quelltext = await Deno.readTextFile(`${rechnen}/${auftrag.datei}`);
+  const quelltext = await Deno.readTextFile(`${ein}/${auftrag.datei}`);
   const importe = py.pyodide_py.code.find_imports(quelltext).toJs();
-  laden = VORAB.filter((p) => importe.includes(p));
+  const stdlib = new Set(py.runPython("import sys; list(sys.stdlib_module_names)").toJs());
+  if (importe.every((m) => stdlib.has(m))) laden = [];
 }
 if (laden.length) await py.loadPackage(laden, still);
 
 py.FS.mkdir("/work");
 py.FS.mount(py.FS.filesystems.NODEFS, { root: quelle }, "/work");
 py.FS.mkdir("/rechnen");
-py.FS.mount(py.FS.filesystems.NODEFS, { root: rechnen }, "/rechnen");
+py.FS.mount(py.FS.filesystems.NODEFS, { root: arbeit }, "/rechnen");
+py.FS.mkdir("/eingabe");
+py.FS.mount(py.FS.filesystems.NODEFS, { root: ein }, "/eingabe");
 py.globals.set("KX_AUFTRAG", JSON.stringify(auftrag));
 
 await py.runPythonAsync(`
@@ -56,7 +83,7 @@ KX_CODE = 0
 try:
     if _a.get("datei"):
         from pyodide.code import eval_code_async
-        sys.argv = ["/rechnen/" + _a["datei"]]
+        sys.argv = ["/eingabe/" + _a["datei"]]
         with open(sys.argv[0], encoding="utf-8") as _f:
             _quelltext = _f.read()
         await eval_code_async(_quelltext, {"__name__": "__main__", "__file__": sys.argv[0]}, return_mode="none", filename=sys.argv[0])

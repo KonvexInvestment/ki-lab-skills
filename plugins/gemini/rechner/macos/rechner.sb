@@ -1,15 +1,39 @@
 (version 1)
 ; Sperrprofil für den venv-Rechenweg des Gemini-Review unter macOS (sandbox-exec).
-; Parameter: RUN (Laufordner, lesbar), RECHNEN (Rechenordner, schreibbar), VENV (Projekt-venv, lesbar).
-; Gemessen am 21.11.2026: Home, externe Volumes, /private/tmp und /private/var/folders gesperrt;
-; Netz aus; Schlüsselbund-Dienst und Werkzeuge für Schlüsselbund, AppleScript und Zwischenablage gesperrt.
+; Parameter: QUELLE (Export, lesbar), EIN (Quelltexte der Rechnungen, lesbar), RECHNEN
+; (Arbeitsordner, lesbar und schreibbar), VENV (Projekt-venv, lesbar).
+; Lesen ist grundsätzlich gesperrt und nur für System- und Programmordner sowie die vier Parameter
+; erlaubt (ohne Datenordner wie /opt/homebrew/var). Schreiben nur in RECHNEN. Kein Netz, keine
+; Mach-Dienste (Schlüsselbund, Spotlight, Zwischenablage), keine Apple Events, Signale nur an sich
+; selbst und eigene Kindprozesse (Zeitlimits in Tests). Spätere Regeln gehen früheren vor.
 (allow default)
 (deny network*)
-(deny file-read* file-write*
-  (subpath "/Users")
-  (subpath "/Volumes")
-  (subpath "/private/tmp")
-  (subpath "/private/var/folders"))
+(deny file-read*)
+(allow file-read-metadata)
+(allow file-read*
+  (literal "/")
+  (subpath "/System")
+  (subpath "/usr")
+  (subpath "/bin")
+  (subpath "/sbin")
+  (subpath "/opt/homebrew")
+  (subpath "/Library/Frameworks")
+  (subpath "/Library/Developer/CommandLineTools")
+  (subpath "/Applications/Xcode.app/Contents/Developer")
+  (subpath "/private/var/db/dyld")
+  (subpath "/private/var/db/timezone")
+  (literal "/private/etc/localtime")
+  (subpath "/dev"))
+(deny file-read*
+  (subpath "/opt/homebrew/etc")
+  (subpath "/opt/homebrew/var")
+  (subpath "/usr/local/etc")
+  (subpath "/usr/local/var"))
+(allow file-read*
+  (subpath (param "QUELLE"))
+  (subpath (param "EIN"))
+  (subpath (param "RECHNEN"))
+  (subpath (param "VENV")))
 (deny file-write*)
 (allow file-write*
   (subpath (param "RECHNEN"))
@@ -17,11 +41,6 @@
   (literal "/dev/tty")
   (literal "/dev/dtracehelper")
   (subpath "/dev/fd"))
-(allow file-read*
-  (subpath (param "RUN"))
-  (subpath (param "VENV")))
-; Nur Metadaten (stat, realpath der Elternordner), keine Ordnerlisten und keine Dateiinhalte.
-(allow file-read-metadata)
 (deny process-exec
   (literal "/usr/bin/security")
   (literal "/usr/bin/osascript")
@@ -33,9 +52,8 @@
   (literal "/usr/bin/ssh")
   (literal "/usr/bin/scp")
   (literal "/usr/bin/git"))
-(deny mach-lookup
-  (global-name "com.apple.SecurityServer")
-  (global-name "com.apple.securityd.xpc")
-  (global-name "com.apple.security.agent")
-  (global-name "com.apple.pasteboard.1"))
+(deny mach-lookup)
 (deny appleevent-send)
+(deny signal)
+(allow signal (target self))
+(allow signal (target children))

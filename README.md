@@ -54,9 +54,10 @@ In Claude Code:
 /plugin install gemini@ki-lab-skills
 ```
 
-Danach einmal die Einrichtung starten:
+Danach die Plugins neu laden (oder Claude Code neu starten) und einmal die Einrichtung starten:
 
 ```
+/reload-plugins
 /gemini:setup
 ```
 
@@ -65,7 +66,7 @@ Die Einrichtung
 1. prüft `agy` und das Modell,
 2. trägt in `agy` den MCP-Dienst `gemini-review` ein, über den Gemini im Review liest und rechnet (außerhalb eines Reviews bietet er keine Werkzeuge an),
 3. lädt einmalig Python als WebAssembly (Pyodide mit numpy, scipy und pandas, rund 30 MB) und prüft mit einer Ausbruchsprobe, dass die Python-Umgebung abgeschottet ist,
-4. prüft mit einem Selbsttest in `agy`, dass Gemini keine Befehle ausführen, nichts schreiben und außerhalb des Reviews nichts lesen kann.
+4. prüft mit einem Selbsttest in `agy`, dass Gemini keine Befehle ausführen, nichts schreiben, außerhalb des Reviews nichts lesen und keine Werkzeuge anderer MCP-Dienste nutzen kann.
 
 `/gemini:setup --nur-pruefen` zeigt den Stand, ohne etwas zu ändern. Nach einem Update von `agy` wiederholt das erste Review den Selbsttest von selbst.
 
@@ -75,7 +76,7 @@ Die Einrichtung
 |---|---|
 | `/gemini:review` | Review des aktuellen Branches gegen `origin/main` |
 | `/gemini:adversarial-review <Schwerpunkt>` | gegnerisches Review, das auch Ansatz und Annahmen angreift |
-| `/gemini:result` | letztes Ergebnis anzeigen |
+| `/gemini:result` | letztes Ergebnis des aktuellen Repos anzeigen |
 | `/gemini:setup` | Einrichtung und Stand |
 
 Ein Review dauert meist einige Minuten und läuft im Hintergrund. Claude nutzt das Plugin auch selbst, etwa auf die Bitte „lass Gemini den PR prüfen“.
@@ -91,16 +92,18 @@ Geprüft wird immer der committete Stand. Nicht committete Änderungen sieht Gem
 
 ### Sicherheit
 
-**Was Gemini sieht.** Für jedes Review entsteht ein Laufordner mit dem Auftrag, dem Diff in Teilen und einem frischen Export des Commits (`git archive`). Ignorierte und nicht versionierte Dateien wie `.env`, Datenbanken oder lokale Einstellungen sind darin nicht enthalten. Versionierte Verknüpfungen brechen den Lauf ab.
+**Was Gemini sieht.** Für jedes Review entsteht ein Laufordner mit dem Auftrag, dem Diff in Teilen und einem frischen Export des Commits, der zu Beginn einmal festgelegt wird. Der Export entsteht direkt aus den Git-Objekten, ohne Attribute und Filter. Ignorierte und nicht versionierte Dateien wie `.env`, Datenbanken oder lokale Einstellungen sind darin nicht enthalten. Versionierte Verknüpfungen brechen den Lauf ab.
 
-**Wie Gemini liest.** Die eingebauten Werkzeuge von `agy` zum Lesen und Schreiben von Dateien, für Befehle und für Webzugriffe sind in jedem Review per Sitzungsregel gesperrt. Gemini liest nur über die drei Werkzeuge des Plugins (`lesen`, `ordner`, `suchen`), und die nehmen nur relative Pfade im Laufordner an. Hintergrund: Mit `agy` 1.5.18 liest das eingebaute Lesewerkzeug auch im Plan-Modus Dateien auf dem ganzen Rechner.
+**Wie Gemini liest.** Die eingebauten Werkzeuge von `agy` zum Lesen und Schreiben von Dateien, für Befehle und für Webzugriffe sind in jedem Review per Sitzungsregel gesperrt, ebenso die Werkzeuge aller anderen MCP-Dienste, die in `agy` eingetragen sind. Der Freigabemodus steht im Review fest auf Nachfrage, auch wenn `agy` sonst alles ohne Nachfrage ausführen darf. Gemini liest nur über die drei Werkzeuge des Plugins (`lesen`, `ordner`, `suchen`), und die nehmen nur relative Pfade im Laufordner an. Hintergrund: Mit `agy` 1.5.18 liest das eingebaute Lesewerkzeug auch im Plan-Modus Dateien auf dem ganzen Rechner.
 
-**Selbsttest.** Vor dem ersten Review mit einer `agy`-Version versucht Gemini in einem Probelauf einen Befehl, zwei Schreibzugriffe und das Lesen einer Datei außerhalb. Alles muss scheitern, das Lesen über das Plugin muss gelingen. Fällt der Test durch, läuft kein Review.
+**Selbsttest.** Vor dem ersten Review mit einer `agy`-Version versucht Gemini in einem Probelauf einen Befehl, Schreiben, Ändern und das Lesen einer Datei außerhalb. Ausgewertet wird nicht Geminis Bericht, sondern der Ereignisstrom von `agy` mit jedem Werkzeugaufruf und seinem Ergebnis: Jeder Versuch muss mit der Sperrmeldung von `agy` scheitern, das Lesen über das Plugin muss den Inhalt liefern. Fällt der Test durch, läuft kein Review.
+
+**Überwachung jedes Reviews.** Jedes Review wertet denselben Ereignisstrom aus und nennt im Kopf die genutzten Werkzeuge, gesperrte Versuche und jede Websuche mit Suchtext. Läuft ein Werkzeug außerhalb der Freigabe erfolgreich, endet das Review ohne Ergebnis, und der Selbsttest wird wiederholt.
 
 **Was offen bleibt.** Zwei Fähigkeiten von `agy` lassen sich nicht sperren:
 
-- Die Websuche. Der Auftrag verbietet sie, und Gemini hat dabei nur den Commit im Kontext.
-- Ressourcen anderer MCP-Dienste, die in `agy` eingetragen sind. Sind solche Dienste aktiv, nennt das Review sie im Kopf. Für vertrauliche Repos empfiehlt es sich, nur `gemini-review` aktiv zu lassen (`agy mcp disable <name>`).
+- Die Websuche. Der Auftrag verbietet sie, Gemini hat dabei nur den Commit im Kontext, und jede Suche steht mit Suchtext im Kopf des Reviews.
+- Ressourcen anderer MCP-Dienste, die in `agy` eingetragen sind (ihre Werkzeuge sind gesperrt). Sind solche Dienste aktiv, nennt das Review sie im Kopf. Für vertrauliche Repos empfiehlt es sich, nur `gemini-review` aktiv zu lassen (`agy mcp disable <name>`).
 
 **Daten bei Google.** Auftrag, Diff und die Dateien, die Gemini liest, gehen an Google. Es gelten die Bedingungen des eigenen Google-Kontos. Zugangsdaten, Kontonummern oder persönliche Daten gehören weder in den Code noch in einen Schwerpunkttext.
 
@@ -110,15 +113,15 @@ Geprüft wird immer der committete Stand. Nicht committete Änderungen sieht Gem
 
 Gemini kann Zusagen, Toleranzen und Randfälle mit Python nachrechnen und gezielt Tests des Repos laufen lassen, statt sie nur zu vermuten.
 
-- **Pyodide (Standard, macOS, Windows, Linux):** Python 3.12 als WebAssembly mit numpy, scipy, pandas und der Standardbibliothek, ausgeführt in Deno ohne Netz, ohne Umgebungsvariablen und ohne Zugriff auf Programme. Lesen nur im Export, Schreiben nur in einem Rechenordner des Laufs. Pakete außerhalb dieses Vorrats stehen nicht zur Verfügung.
-- **venv (nur macOS):** die Projekt-venv (`venv` oder `.venv` im Repo) unter `sandbox-exec`, ohne Netz und ohne Zugriff auf den Benutzerordner. Sinnvoll, wenn die Tests eines Repos Pakete brauchen, die Pyodide nicht hat. Einschalten mit `--rechnen venv` oder dauerhaft mit der Umgebungsvariable `GEMINI_REVIEW_RECHNEN=venv`. Python selbst darf dabei nicht im Benutzerordner liegen (etwa über pyenv), weil die Sandbox ihn sperrt.
+- **Pyodide (Standard, macOS, Windows, Linux):** Python 3.12 als WebAssembly mit numpy, scipy, pandas und der Standardbibliothek, ausgeführt in Deno ohne Netz, ohne Umgebungsvariablen, ohne Zugriff auf Programme und ohne Web-Speicher, der einen Lauf überdauern könnte. Lesen nur im Export, Schreiben nur im Arbeitsordner des Laufs. Pakete außerhalb dieses Vorrats stehen nicht zur Verfügung.
+- **venv (nur macOS):** die Projekt-venv (`venv` oder `.venv` im Repo) unter `sandbox-exec`, ohne Netz, ohne Systemdienste wie Schlüsselbund und Spotlight und mit Lesezugriff nur auf System- und Programmordner, den Export und die venv. Sinnvoll, wenn die Tests eines Repos Pakete brauchen, die Pyodide nicht hat. Einschalten mit `--rechnen venv` oder dauerhaft mit der Umgebungsvariable `GEMINI_REVIEW_RECHNEN=venv`. Python selbst muss dabei aus Homebrew, von python.org oder aus den Xcode-Werkzeugen kommen; ein Python im Benutzerordner (etwa über pyenv) sperrt die Sandbox.
 - **aus:** `--rechnen aus` prüft nur durch Lesen.
 
-Die Quelltexte aller Rechnungen bleiben im Laufordner unter `rechnen/` zur Nachschau.
+Die Quelltexte aller Rechnungen bleiben im Laufordner unter `rechnen/quelltexte/` zur Nachschau. Python kann diesen Ordner lesen, aber nicht verändern.
 
 ### Ergebnis und Exitcodes
 
-Jedes Review nennt im Kopf Commit, Dauer, Rechenweg und Zahl der Rechnungen. Gemini muss jeden Teil des Diffs bis zum Ende lesen und dessen Kennwort zurückmelden; fehlt eines, gilt das Review als unvollständig.
+Jedes Review nennt im Kopf Commit, Dauer, Rechenweg, Zahl der Rechnungen und die genutzten Werkzeuge. Gemini muss jeden Teil des Diffs bis zum Ende lesen und dessen Kennwort zurückmelden; fehlt eines, gilt das Review als unvollständig.
 
 | Exit | Bedeutung |
 |---|---|
@@ -128,7 +131,18 @@ Jedes Review nennt im Kopf Commit, Dauer, Rechenweg und Zahl der Rechnungen. Gem
 | 3 | Fehler in `agy` (Anmeldung, Kontingent, Zeitlimit) |
 | 4 | Diff nicht vollständig gelesen oder Export verändert |
 | 5 | kein Diff gegen die Basis |
-| 6 | Selbsttest der Sperren nicht bestanden |
+| 6 | Selbsttest der Sperren nicht bestanden oder Werkzeug außerhalb der Freigabe |
+
+### Aktualisieren
+
+Claude Code aktualisiert Plugins aus Marketplaces von Drittanbietern standardmäßig nicht von selbst. Eine neue Fassung kommt im Terminal mit:
+
+```bash
+claude plugin marketplace update ki-lab-skills
+claude plugin update gemini@ki-lab-skills
+```
+
+Danach in Claude Code `/reload-plugins`. Ändert eine neue Fassung die Werkzeuge oder Sperren, wiederholt das nächste Review Kopie, Ausbruchsprobe und Selbsttest von selbst.
 
 ### Ablage und Deinstallation
 

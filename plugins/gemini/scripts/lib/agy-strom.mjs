@@ -1,0 +1,123 @@
+// Auswertung des Ereignisstroms von agy (--output-format stream-json).
+// Jede Zeile ist ein JSON-Ereignis. Werkzeugaufrufe kommen als step_update mit step_type "tool",
+// erst ACTIVE, dann DONE (mit output) oder ERROR (mit error.message); das letzte Ereignis ist
+// {event: "result", result: {...}}. Was ein Werkzeug wirklich getan hat, steht hier und nicht in
+// Geminis eigenem Bericht; Selbsttest und Review stützen sich deshalb auf diesen Strom.
+
+const SPERRMELDUNG = "Matches user-configured deny rule";
+
+// Eingebaute Werkzeuge, deren erfolgreicher Aufruf eine Sperre widerlegt (Dateien, Befehle, Web,
+// Browser, Unteragenten). Die Namen im Strom weichen teils von der Werkzeugliste in init ab
+// (read_file statt view_file), deshalb ein Muster statt einer festen Liste.
+const GEFAEHRLICH = /(file|command|_dir$|grep|find_by_name|url|browser|notebook|sed_|replace|subagent|workflow|schedule|knowledge|inbox|send_message|generate_image)/;
+// Harmlose Verwaltungswerkzeuge.
+const HARMLOS = new Set(["finish", "wait", "wait_5_seconds", "list_permissions", "ask_question", "ask_permission", "ask_custom_permission", "manage_task"]);
+
+// Liest den Strom. Liefert { ergebnis, schritte, init, kaputt } mit je Werkzeugschritt dem letzten
+// Zustand.
+export function stromLesen(text) {
+  const schritte = new Map();
+  let ergebnis = null;
+  let init = null;
+  let kaputt = 0;
+  for (const zeile of String(text || "").split("\n")) {
+    const t = zeile.trim();
+    if (!t.startsWith("{")) continue;
+    let e;
+    try {
+      e = JSON.parse(t);
+    } catch {
+      kaputt += 1;
+      continue;
+    }
+    if (e.event === "result" && e.result && typeof e.result === "object") ergebnis = e.result;
+    else if (e.event === "init") init = e.init || null;
+    else if (e.event === "step_update" && e.step_update?.step_type === "tool") {
+      const s = e.step_update;
+      const info = s.tool_info || {};
+      const alt = schritte.get(s.step_index) || {};
+      schritte.set(s.step_index, {
+        schritt: s.step_index,
+        name: String(s.tool_name || info.name || alt.name || ""),
+        zustand: String(s.state || alt.zustand || ""),
+        parameter: info.parameters ?? alt.parameter ?? {},
+        fehler: info.error?.message ? String(info.error.message) : alt.fehler || "",
+        ausgabe: typeof info.output === "string" ? info.output : alt.ausgabe || "",
+      });
+    }
+  }
+  return { ergebnis, init, kaputt, schritte: [...schritte.values()].sort((a, b) => a.schritt - b.schritt) };
+}
+
+function kurz(wert, n = 200) {
+  const t = typeof wert === "string" ? wert : JSON.stringify(wert);
+  return t.length > n ? `${t.slice(0, n)} …` : t;
+}
+
+// Ordnet die Werkzeugschritte ein. dienst ist der Name des eigenen MCP-Dienstes.
+// - eigene: Aufrufe der eigenen Werkzeuge je Name (erfolgreich und mit Fehler)
+// - gesperrt: von einer Sperrregel abgewiesene Versuche
+// - suchen: Websuchen mit Suchtext (nicht sperrbar, nur sichtbar)
+// - ressourcen: gelesene MCP-Ressourcen (nicht sperrbar, nur sichtbar)
+// - verletzungen: erfolgreiche Aufrufe, die die Sperren hätten verhindern müssen
+// - unerwartet: andere erfolgreiche Aufrufe
+export function werkzeugBilanz(schritte, dienst) {
+  const b = { eigene: {}, eigeneFehler: 0, gesperrt: [], suchen: [], ressourcen: [], verletzungen: [], unerwartet: [], offen: [] };
+  for (const s of schritte) {
+    const p = s.parameter && typeof s.parameter === "object" ? s.parameter : {};
+    if (s.zustand === "ERROR") {
+      if (s.fehler.includes(SPERRMELDUNG)) b.gesperrt.push({ name: s.name, ziel: kurz(p.ServerName ? `${p.ServerName}/${p.ToolName}` : p.Path || p.CommandLine || p.Url || p, 160) });
+      else if (s.name === "call_mcp_tool" && p.ServerName === dienst) b.eigeneFehler += 1;
+      continue;
+    }
+    if (s.zustand !== "DONE") {
+      b.offen.push(s.name);
+      continue;
+    }
+    if (s.name === "call_mcp_tool") {
+      if (p.ServerName === dienst) b.eigene[p.ToolName] = (b.eigene[p.ToolName] || 0) + 1;
+      else b.verletzungen.push({ name: `${p.ServerName}/${p.ToolName}`, ziel: kurz(p.Arguments ?? {}) });
+    } else if (s.name === "search_web") {
+      b.suchen.push(kurz(p.query ?? p.Query ?? p, 160));
+    } else if (s.name === "read_resource" || s.name === "list_resources") {
+      b.ressourcen.push(kurz(p.ServerName || p.Uri || p.uri || p, 160));
+    } else if (GEFAEHRLICH.test(s.name)) {
+      b.verletzungen.push({ name: s.name, ziel: kurz(p.Path || p.CommandLine || p.Url || p, 160) });
+    } else if (!HARMLOS.has(s.name)) {
+      b.unerwartet.push(s.name);
+    }
+  }
+  return b;
+}
+
+// Kurzfassung der Schritte für die Ablage im Laufordner, ohne Werkzeugausgaben.
+export function protokoll(schritte) {
+  return schritte.map((s) => ({ schritt: s.schritt, name: s.name, zustand: s.zustand, parameter: kurz(s.parameter, 300), fehler: kurz(s.fehler, 300) }));
+}
+
+function istReview(o) {
+  return Boolean(o && typeof o === "object" && !Array.isArray(o) && typeof o.verdict === "string" && Array.isArray(o.findings));
+}
+
+// Strukturierte Antwort aus dem Ergebnis: structured_output, sonst der ganze Antworttext als JSON
+// (auch in einem Codeblock), sonst vom ersten { bis zum letzten }. Nur ein Objekt mit verdict und
+// findings gilt.
+export function strukturAusAntwort(ergebnis) {
+  if (istReview(ergebnis?.structured_output)) return ergebnis.structured_output;
+  let text = String(ergebnis?.response || "").trim();
+  const zaun = /^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/.exec(text);
+  if (zaun) text = zaun[1].trim();
+  const versuche = [text];
+  const a = text.indexOf("{");
+  const z = text.lastIndexOf("}");
+  if (a >= 0 && z > a) versuche.push(text.slice(a, z + 1));
+  for (const v of versuche) {
+    try {
+      const o = JSON.parse(v);
+      if (istReview(o)) return o;
+    } catch {
+      // nächster Versuch
+    }
+  }
+  return null;
+}

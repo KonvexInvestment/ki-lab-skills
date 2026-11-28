@@ -14,8 +14,10 @@ Richtet das Gemini-Review ein und prüft es. Der Befehl
 
 Mit `--nur-pruefen` ändert er nichts und zeigt nur den Stand.
 
+Die Rohargumente gehen als ein einziges Argument in einfachen Anführungszeichen an das Skript (wie unten gezeigt), nie unquotiert und nie in doppelten Anführungszeichen, damit die Shell nichts daraus auswertet. Ein einfaches Anführungszeichen im Text wird dabei als `'\''` geschrieben.
+
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/gemini-companion.mjs" setup $ARGUMENTS
+node "${CLAUDE_PLUGIN_ROOT}/scripts/gemini-companion.mjs" setup '$ARGUMENTS'
 ```
 
 Die Ausgabe unverändert zurückgeben. Fehlt `agy` oder das Modell, auf die Anmeldung in der Antigravity CLI mit dem Google-Konto verweisen und keine andere Anmeldung improvisieren. Fehlt Deno, den Installationshinweis aus der Ausgabe nennen; das Review läuft dann ohne Rechnen.

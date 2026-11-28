@@ -13,6 +13,12 @@ export const OBEN = /^(auftrag\.md|teil-\d{2,3}\.diff)$/;
 
 export class PfadFehler extends Error {}
 
+// Unter Windows ungültige oder mehrdeutige Namen: Gerätenamen, Punkt oder Leerzeichen am Ende,
+// reservierte Zeichen (der Doppelpunkt würde einen NTFS-Datenstrom bezeichnen) und Steuerzeichen.
+export function windowsNameUngueltig(teil) {
+  return GERAETE.test(teil) || /[ .]$/.test(teil) || /[<>:"|?*\x00-\x1f]/.test(teil);
+}
+
 export function zerlegen(eingabe) {
   if (typeof eingabe !== "string") throw new PfadFehler("pfad muss ein Text sein");
   const roh = eingabe.trim().replace(/\\/g, "/");
@@ -22,7 +28,7 @@ export function zerlegen(eingabe) {
   }
   const teile = roh.split("/").filter((t) => t !== "" && t !== ".");
   if (teile.includes("..")) throw new PfadFehler("'..' ist nicht erlaubt");
-  if (WIN && teile.some((t) => GERAETE.test(t) || /[ .]$/.test(t))) throw new PfadFehler("ungültiger Dateiname");
+  if (WIN && teile.some(windowsNameUngueltig)) throw new PfadFehler("ungültiger Dateiname");
   return teile;
 }
 

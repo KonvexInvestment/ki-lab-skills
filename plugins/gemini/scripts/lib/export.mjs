@@ -1,15 +1,19 @@
-// Export des Commits HEAD in den Laufordner, ohne externes tar.
-// git archive liefert ein tar-Archiv; dieses Modul entpackt es selbst. Dadurch verhält sich der
-// Export auf macOS, Linux und Windows gleich, und Verknüpfungen werden erkannt, bevor sie entstehen.
+// Export eines Commits in den Laufordner, direkt aus den Git-Objekten.
+// git ls-tree liefert Pfade, Modi und Objekte, git cat-file --batch die rohen Inhalte. Anders als
+// git archive wendet das keine Attribute an: Dateien mit export-ignore fehlen nicht, export-subst
+// ändert nichts, und es laufen keine Filter. Verknüpfungen werden erkannt, bevor eine Datei entsteht.
 
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { windowsNameUngueltig } from "./pfade.mjs";
 
-const BLOCK = 512;
+const WIN = process.platform === "win32";
 const PRIVATE_NAMES = new Set(["settings.json", "test_data", ".env", "output", "logs"]);
 const PRIVATE_PATTERN = /\.(sqlite3?|db)(-wal|-shm|-journal)?$/i;
+const STUECK = 2000;
+const PUFFER = 4 * 1024 * 1024 * 1024;
 
 export class ExportFehler extends Error {
   constructor(message, art) {
@@ -18,103 +22,95 @@ export class ExportFehler extends Error {
   }
 }
 
-function text(buf, start, len) {
-  const teil = buf.subarray(start, start + len);
-  const ende = teil.indexOf(0);
-  return teil.subarray(0, ende === -1 ? teil.length : ende).toString("utf8");
-}
-
-function oktal(buf, start, len) {
-  const roh = text(buf, start, len).trim();
-  if (!roh) return 0;
-  if (!/^[0-7]+$/.test(roh)) throw new ExportFehler(`ungültige Größenangabe im Archiv: ${roh}`, "archiv");
-  return parseInt(roh, 8);
-}
-
-function paxWerte(daten) {
-  const werte = {};
-  let pos = 0;
-  const s = daten.toString("utf8");
-  while (pos < s.length) {
-    const leer = s.indexOf(" ", pos);
-    if (leer === -1) break;
-    const laenge = parseInt(s.slice(pos, leer), 10);
-    if (!Number.isFinite(laenge) || laenge <= 0) break;
-    const satz = s.slice(leer + 1, pos + laenge - 1);
-    const gleich = satz.indexOf("=");
-    if (gleich > 0) werte[satz.slice(0, gleich)] = satz.slice(gleich + 1);
-    pos += laenge;
+function gitLauf(git, repo, args, input) {
+  const r = spawnSync(git, args, { cwd: repo, input, maxBuffer: PUFFER, windowsHide: true });
+  if (r.error || r.status !== 0) {
+    throw new ExportFehler(`git ${args[0]} fehlgeschlagen: ${String(r.stderr || r.error?.message || "").trim()}`, "git");
   }
-  return werte;
+  return r.stdout;
 }
 
-function sichererPfad(name) {
-  const teile = name.replace(/\\/g, "/").split("/").filter((t) => t !== "" && t !== ".");
-  if (!teile.length) return null;
-  if (name.startsWith("/") || /^[A-Za-z]:/.test(name) || teile.includes("..")) {
-    throw new ExportFehler(`unsicherer Pfad im Archiv: ${name}`, "archiv");
-  }
-  return teile;
-}
-
-// Zerlegt ein tar-Archiv in Einträge { name, art: "datei"|"ordner"|"link", daten }.
-export function tarEintraege(archiv) {
+// Zerlegt die Ausgabe von git ls-tree -r -z in { modus, typ, sha, name }.
+export function baumEintraege(roh) {
   const eintraege = [];
-  let pos = 0;
-  let pax = {};
-  while (pos + BLOCK <= archiv.length) {
-    const kopf = archiv.subarray(pos, pos + BLOCK);
-    if (kopf.every((b) => b === 0)) break;
-    const typ = String.fromCharCode(kopf[156] || 48);
-    const groesse = oktal(kopf, 124, 12);
-    const prefix = text(kopf, 345, 155);
-    const kurz = text(kopf, 0, 100);
-    const daten = archiv.subarray(pos + BLOCK, pos + BLOCK + groesse);
-    pos += BLOCK + Math.ceil(groesse / BLOCK) * BLOCK;
-    if (typ === "g") continue;
-    if (typ === "x") {
-      pax = paxWerte(daten);
-      continue;
-    }
-    const name = pax.path || (prefix ? `${prefix}/${kurz}` : kurz);
-    pax = {};
-    if (typ === "0" || typ === "\0" || typ === "7") eintraege.push({ name, art: "datei", daten });
-    else if (typ === "5") eintraege.push({ name, art: "ordner" });
-    else if (typ === "2" || typ === "1") eintraege.push({ name, art: "link" });
-    else throw new ExportFehler(`unbekannter Eintragstyp ${JSON.stringify(typ)} für ${name}`, "archiv");
+  for (const satz of roh.toString("utf8").split("\0")) {
+    if (!satz) continue;
+    const tab = satz.indexOf("\t");
+    const [modus, typ, sha] = satz.slice(0, Math.max(tab, 0)).split(" ");
+    if (tab < 0 || !modus || !typ || !/^[0-9a-f]{40,64}$/.test(sha || "")) throw new ExportFehler(`unerwartete Zeile von git ls-tree: ${satz.slice(0, 120)}`, "git");
+    eintraege.push({ modus, typ, sha, name: satz.slice(tab + 1) });
   }
   return eintraege;
 }
 
-// Schreibt HEAD des Repos nach ziel. Bricht bei versionierten Verknüpfungen ab, bevor eine Datei entsteht.
-export function exportieren(repo, ziel) {
-  const archiv = spawnSync("git", ["archive", "--format=tar", "HEAD"], { cwd: repo, maxBuffer: 4 * 1024 * 1024 * 1024, windowsHide: true });
-  if (archiv.error || archiv.status !== 0) {
-    throw new ExportFehler(`git archive fehlgeschlagen: ${String(archiv.stderr || archiv.error?.message || "").trim()}`, "git");
+// Prüft einen Pfad aus dem Commit. Liefert die Teile, oder null, wenn der Name auf diesem System
+// nicht anlegbar ist (etwa ein Doppelpunkt unter Windows). Wirft bei Ausbruchsversuchen.
+export function pfadTeile(name) {
+  const teile = name.split("/");
+  if (!name || name.startsWith("/") || /^[A-Za-z]:/.test(name) || name.includes("\\") || name.includes("\0") || teile.some((t) => t === "" || t === "." || t === "..")) {
+    throw new ExportFehler(`unsicherer Pfad im Commit: ${name}`, "archiv");
   }
-  const eintraege = tarEintraege(archiv.stdout);
-  const links = eintraege.filter((e) => e.art === "link").map((e) => e.name);
+  if (WIN && teile.some(windowsNameUngueltig)) return null;
+  return teile;
+}
+
+// Liest Blobs über git cat-file --batch und ruft je Blob schreib(sha, daten).
+function blobsLesen(git, repo, shas, schreib) {
+  for (let i = 0; i < shas.length; i += STUECK) {
+    const teil = shas.slice(i, i + STUECK);
+    const aus = gitLauf(git, repo, ["cat-file", "--batch"], `${teil.join("\n")}\n`);
+    let pos = 0;
+    for (const sha of teil) {
+      const nl = aus.indexOf(0x0a, pos);
+      const kopf = nl < 0 ? [] : aus.subarray(pos, nl).toString("utf8").split(" ");
+      if (kopf[0] !== sha || kopf[1] !== "blob" || !/^\d+$/.test(kopf[2] || "")) {
+        throw new ExportFehler(`unerwartete Antwort von git cat-file für ${sha}`, "git");
+      }
+      const groesse = Number(kopf[2]);
+      if (nl + 1 + groesse > aus.length) throw new ExportFehler(`unvollständige Antwort von git cat-file für ${sha}`, "git");
+      schreib(sha, aus.subarray(nl + 1, nl + 1 + groesse));
+      pos = nl + 1 + groesse + 1;
+    }
+  }
+}
+
+// Schreibt den Commit nach ziel. Bricht bei versionierten Verknüpfungen ab, bevor eine Datei entsteht.
+export function exportieren(repo, ziel, { git = "git", commit = "HEAD" } = {}) {
+  const eintraege = baumEintraege(gitLauf(git, repo, ["ls-tree", "-r", "-z", "--full-tree", commit]));
+  const links = eintraege.filter((e) => e.modus === "120000").map((e) => e.name);
   if (links.length) throw new ExportFehler(`versionierte Links im Export, Lauf abgebrochen: ${links.slice(0, 20).join(", ")}`, "links");
-  fs.mkdirSync(ziel, { recursive: true });
-  const markiert = [];
+  const dateien = [];
+  const ordner = [];
+  const uebersprungen = [];
   for (const e of eintraege) {
-    const teile = sichererPfad(e.name);
-    if (!teile) continue;
-    const abs = path.join(ziel, ...teile);
-    if (e.art === "ordner") {
-      fs.mkdirSync(abs, { recursive: true });
-      continue;
-    }
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    try {
-      fs.writeFileSync(abs, e.daten, { flag: "wx" });
-    } catch (err) {
-      throw new ExportFehler(`Datei ${teile.join("/")} nicht anlegbar (${err.code || err.message})`, "datei");
-    }
-    const name = teile[teile.length - 1];
-    if (PRIVATE_PATTERN.test(name) || (teile.length === 1 && PRIVATE_NAMES.has(name))) markiert.push(teile.join("/"));
+    const teile = pfadTeile(e.name);
+    if (!teile) uebersprungen.push(e.name);
+    else if (e.typ === "blob") dateien.push({ ...e, teile });
+    else if (e.typ === "commit") ordner.push(teile);
+    else throw new ExportFehler(`unbekannter Eintrag ${e.typ} für ${e.name}`, "archiv");
   }
-  return { markiert, dateien: eintraege.filter((e) => e.art === "datei").length };
+  fs.mkdirSync(ziel, { recursive: true });
+  for (const teile of ordner) fs.mkdirSync(path.join(ziel, ...teile), { recursive: true });
+  const jeSha = new Map();
+  for (const d of dateien) {
+    if (!jeSha.has(d.sha)) jeSha.set(d.sha, []);
+    jeSha.get(d.sha).push(d);
+  }
+  const markiert = [];
+  blobsLesen(git, repo, [...jeSha.keys()], (sha, daten) => {
+    for (const d of jeSha.get(sha)) {
+      const abs = path.join(ziel, ...d.teile);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      try {
+        fs.writeFileSync(abs, daten, { flag: "wx" });
+      } catch (err) {
+        throw new ExportFehler(`Datei ${d.name} nicht anlegbar (${err.code || err.message})`, "datei");
+      }
+      const name = d.teile[d.teile.length - 1];
+      if (PRIVATE_PATTERN.test(name) || (d.teile.length === 1 && PRIVATE_NAMES.has(name))) markiert.push(d.name);
+    }
+  });
+  return { markiert: markiert.sort(), dateien: dateien.length, uebersprungen };
 }
 
 // Fingerabdruck eines Ordners, um Änderungen während des Laufs zu erkennen.
