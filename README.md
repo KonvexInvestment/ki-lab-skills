@@ -47,14 +47,14 @@ Nach jeder Installation Claude Code neu starten, damit es die neuen Befehle find
 
 ### Installation
 
-In Claude Code:
+In Claude Code nacheinander eingeben, jeden Befehl einzeln:
 
 ```
 /plugin marketplace add KonvexInvestment/ki-lab-skills
 /plugin install gemini@ki-lab-skills
 ```
 
-Danach die Plugins neu laden (oder Claude Code neu starten) und einmal die Einrichtung starten:
+Danach die Plugins neu laden (oder Claude Code neu starten) und einmal die Einrichtung starten, ebenfalls einzeln:
 
 ```
 /reload-plugins
