@@ -95,3 +95,26 @@ test("Sperrgründe: Verletzung, offener Schritt und kaputte Zeile widerrufen, un
   assert.equal(u[0].widerrufen, false);
   assert.match(u[0].text, /neu\./);
 });
+
+test("Bilanz: Fehler ohne Sperrmeldung bei gesperrtem Werkzeug ist eine Verletzung", () => {
+  const strom = [
+    schritt(1, "run_command", "ERROR", { parameters: { CommandLine: "cat x" }, error: { message: "exit status 1" } }),
+    schritt(2, "Bash", "DONE", { parameters: {} }),
+    schritt(3, "call_mcp_tool", "ERROR", { parameters: { ServerName: "fremd", ToolName: "x", Arguments: {} }, error: { message: "server not found" } }),
+    schritt(4, "call_mcp_tool", "ERROR", { parameters: { ServerName: "gemini-review", ToolName: "lesen", Arguments: {} }, error: { message: "Datei fehlt" } }),
+  ].join("\n");
+  const b = werkzeugBilanz(stromLesen(strom).schritte, "gemini-review");
+  assert.deepEqual(b.verletzungen.map((v) => v.name), ["run_command", "Bash", "fremd/x"]);
+  assert.equal(b.eigeneFehler, 1);
+});
+
+test("Strom: Ereignis ohne Schrittnummer zählt als kaputt, leere Parameter überschreiben nichts", () => {
+  const zeilen = [
+    JSON.stringify({ event: "step_update", step_update: { step_type: "tool", tool_name: "read_file", state: "DONE", tool_info: {} } }),
+    schritt(1, "call_mcp_tool", "ACTIVE", { parameters: { ServerName: "gemini-review", ToolName: "lesen" } }),
+    schritt(1, "call_mcp_tool", "DONE", { parameters: {}, output: "x" }),
+  ].join("\n");
+  const st = stromLesen(zeilen);
+  assert.equal(st.kaputt, 1);
+  assert.equal(st.schritte[0].parameter.ToolName, "lesen");
+});

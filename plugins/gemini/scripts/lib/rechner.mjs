@@ -53,11 +53,28 @@ function denoUmgebung(extra = {}) {
 function ausfuehren(bin, args, { cwd, env, timeoutS, input }) {
   return new Promise((resolve) => {
     const kind = spawn(bin, args, { cwd, env, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true, detached: !WIN });
-    let out = "";
-    let err = "";
-    const grenze = MAX_AUSGABE * 4;
-    kind.stdout.on("data", (d) => { if (out.length < grenze) out += d; });
-    kind.stderr.on("data", (d) => { if (err.length < grenze) err += d; });
+    // Von jeder Ausgabe bleiben Anfang und Ende (dort stehen Tracebacks und Zusammenfassungen).
+    const sammler = () => ({ kopf: "", ende: "", weg: 0 });
+    const aus = { out: sammler(), err: sammler() };
+    const halb = MAX_AUSGABE * 2;
+    const nimm = (z, d) => {
+      if (z.kopf.length < halb) {
+        const platz = halb - z.kopf.length;
+        z.kopf += d.slice(0, platz);
+        d = d.slice(platz);
+      }
+      if (!d) return;
+      z.ende += d;
+      if (z.ende.length > halb) {
+        z.weg += z.ende.length - halb;
+        z.ende = z.ende.slice(-halb);
+      }
+    };
+    const text = (z) => (z.weg ? `${z.kopf}\n… (${z.weg} Zeichen ausgelassen) …\n${z.ende}` : z.kopf + z.ende);
+    kind.stdout.setEncoding("utf8");
+    kind.stderr.setEncoding("utf8");
+    kind.stdout.on("data", (d) => nimm(aus.out, d));
+    kind.stderr.on("data", (d) => nimm(aus.err, d));
     if (input) kind.stdin.end(input);
     const start = Date.now();
     let abgebrochen = false;
@@ -70,7 +87,10 @@ function ausfuehren(bin, args, { cwd, env, timeoutS, input }) {
         kind.kill("SIGKILL");
       }
     }, timeoutS * 1000);
-    kind.on("close", (code) => {
+    let fertig = false;
+    const abschliessen = (code) => {
+      if (fertig) return;
+      fertig = true;
       // Kindprozesse, die den Hauptprozess überleben (etwa ein Helfer eines Tests), enden mit ihm.
       if (!WIN) {
         try {
@@ -80,11 +100,24 @@ function ausfuehren(bin, args, { cwd, env, timeoutS, input }) {
         }
       }
       clearTimeout(uhr);
-      resolve({ code, abgebrochen, sekunden: (Date.now() - start) / 1000, out, err });
+      resolve({ code, abgebrochen, sekunden: (Date.now() - start) / 1000, out: text(aus.out), err: text(aus.err) });
+    };
+    kind.on("close", (code) => abschliessen(code));
+    // Hält ein abgekoppelter Enkelprozess die Ausgabe offen, kommt close nie. Zwei Sekunden nach
+    // dem Ende des Kindes werden die Leitungen deshalb geschlossen.
+    kind.on("exit", (code) => {
+      setTimeout(() => {
+        if (fertig) return;
+        kind.stdout.destroy();
+        kind.stderr.destroy();
+        abschliessen(code);
+      }, 2000).unref();
     });
     kind.on("error", (e) => {
       clearTimeout(uhr);
-      resolve({ code: -1, abgebrochen: false, sekunden: 0, out, err: `Start fehlgeschlagen: ${e.message}` });
+      if (fertig) return;
+      fertig = true;
+      resolve({ code: -1, abgebrochen: false, sekunden: 0, out: text(aus.out), err: `Start fehlgeschlagen: ${e.message}` });
     });
   });
 }
@@ -125,7 +158,10 @@ export function pyodideDateienAbgleichen(ordner) {
     const quelle = path.join(RECHNER_ORDNER, "pyodide", name);
     const ziel = path.join(ordner, name);
     if (!fs.existsSync(ziel) || sha(ziel) !== sha(quelle)) {
-      fs.copyFileSync(quelle, ziel);
+      // Über eine Zwischendatei, damit ein paralleler Lauf nie eine halbe Datei liest.
+      const tmp = `${ziel}.${process.pid}-${crypto.randomBytes(3).toString("hex")}`;
+      fs.copyFileSync(quelle, tmp);
+      fs.renameSync(tmp, ziel);
       geaendert = true;
     }
   }
@@ -242,7 +278,23 @@ export async function rechneVenv({ quelle, rechnen, venv, params, timeoutS }) {
   if (problem) return { text: `venv-Weg ${problem}.`, isError: true };
   // sandbox-exec vergleicht echte Pfade (/var ist unter macOS ein Link auf /private/var).
   const { ein, arbeit } = rechenOrdner(rechnen);
-  for (const sub of ["tmp", "home"]) fs.mkdirSync(path.join(arbeit, sub), { recursive: true });
+  // tmp und home liegen in arbeit/, wo Python schreiben darf. Ein früherer Aufruf kann sie durch
+  // eine Verknüpfung oder Datei ersetzt haben; dann werden sie neu angelegt, ohne der Verknüpfung
+  // zu folgen.
+  for (const sub of ["tmp", "home"]) {
+    const p = path.join(arbeit, sub);
+    let st = null;
+    try {
+      st = fs.lstatSync(p);
+    } catch {
+      // fehlt noch
+    }
+    if (st && (st.isSymbolicLink() || !st.isDirectory())) {
+      fs.rmSync(p, { recursive: true, force: true });
+      st = null;
+    }
+    if (!st) fs.mkdirSync(p);
+  }
   [quelle, venv] = [quelle, venv].map((p) => fs.realpathSync(p));
   let pyArgs;
   if (typeof params.code === "string" && params.code.trim()) {

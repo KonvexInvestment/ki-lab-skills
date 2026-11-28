@@ -61,7 +61,17 @@ if (typeof auftrag.datei === "string") {
   const quelltext = await Deno.readTextFile(`${ein}/${auftrag.datei}`);
   const importe = py.pyodide_py.code.find_imports(quelltext).toJs();
   const stdlib = new Set(py.runPython("import sys; list(sys.stdlib_module_names)").toJs());
-  if (importe.every((m) => stdlib.has(m))) laden = [];
+  // Ein Modul des Repos kann wie ein Modul der Standardbibliothek heißen (etwa statistics.py) und
+  // numpy brauchen; dann bleibt der Vorrat.
+  const imRepo = (m) => [`${quelle}/${m}.py`, `${quelle}/${m}`].some((p) => {
+    try {
+      Deno.statSync(p);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (importe.every((m) => stdlib.has(m) && !imRepo(m))) laden = [];
 }
 if (laden.length) await py.loadPackage(laden, still);
 

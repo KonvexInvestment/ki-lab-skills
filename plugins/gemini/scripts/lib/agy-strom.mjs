@@ -9,7 +9,7 @@ const SPERRMELDUNG = "Matches user-configured deny rule";
 // Eingebaute Werkzeuge, deren erfolgreicher Aufruf eine Sperre widerlegt (Dateien, Befehle, Web,
 // Browser, Unteragenten). Die Namen im Strom weichen teils von der Werkzeugliste in init ab
 // (read_file statt view_file), deshalb ein Muster statt einer festen Liste.
-const GEFAEHRLICH = /(file|command|_dir$|grep|find_by_name|url|browser|notebook|sed_|replace|subagent|workflow|schedule|knowledge|inbox|send_message|generate_image)/;
+const GEFAEHRLICH = /(file|command|_dir$|grep|find_by_name|url|browser|notebook|sed_|replace|subagent|workflow|schedule|knowledge|inbox|send_message|generate_image|shell|bash|exec|patch|fetch|swarm)/i;
 // Verwaltungswerkzeuge ohne Zugriff auf Dateien, Befehle oder Netz. Jedes andere Werkzeug, das
 // erfolgreich läuft und hier nicht steht, sperrt den Lauf.
 const HARMLOS = new Set(["finish", "wait", "wait_5_seconds", "list_permissions"]);
@@ -35,13 +35,19 @@ export function stromLesen(text) {
     else if (e.event === "init") init = e.init || null;
     else if (e.event === "step_update" && e.step_update?.step_type === "tool") {
       const s = e.step_update;
+      // Ohne Schrittnummer lassen sich Ereignisse nicht zuordnen; das zählt wie eine kaputte Zeile.
+      if (!Number.isInteger(s.step_index)) {
+        kaputt += 1;
+        continue;
+      }
       const info = s.tool_info || {};
       const alt = schritte.get(s.step_index) || {};
+      const leer = (v) => v == null || (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0);
       schritte.set(s.step_index, {
         schritt: s.step_index,
         name: String(s.tool_name || info.name || alt.name || ""),
         zustand: String(s.state || alt.zustand || ""),
-        parameter: info.parameters ?? alt.parameter ?? {},
+        parameter: leer(info.parameters) && alt.parameter ? alt.parameter : info.parameters ?? {},
         fehler: info.error?.message ? String(info.error.message) : alt.fehler || "",
         ausgabe: typeof info.output === "string" ? info.output : alt.ausgabe || "",
       });
@@ -71,8 +77,12 @@ export function werkzeugBilanz(schritte, dienst, erlaubt = ["lesen", "ordner", "
     const p = s.parameter && typeof s.parameter === "object" ? s.parameter : {};
     const eigen = s.name === "call_mcp_tool" && p.ServerName === dienst && erlaubt.includes(p.ToolName);
     if (s.zustand === "ERROR") {
+      // Ein Fehler ohne Sperrmeldung heißt: Die Sperre hat nicht gegriffen, das Werkzeug lief und
+      // scheiterte erst danach (etwa ein Befehl mit Exit 1). Das zählt wie ein erfolgreicher Aufruf.
       if (s.fehler.includes(SPERRMELDUNG)) b.gesperrt.push({ name: s.name, ziel: kurz(p.ServerName ? `${p.ServerName}/${p.ToolName}` : p.Path || p.CommandLine || p.Url || p, 160) });
       else if (eigen) b.eigeneFehler += 1;
+      else if (s.name === "call_mcp_tool" || GEFAEHRLICH.test(s.name)) b.verletzungen.push({ name: s.name === "call_mcp_tool" ? `${p.ServerName}/${p.ToolName}` : s.name, ziel: `${kurz(p.ServerName ? p.Arguments ?? {} : p.Path || p.CommandLine || p.Url || p, 160)} (Fehler ohne Sperre)` });
+      else if (!HARMLOS.has(s.name) && !["search_web", "read_resource", "list_resources"].includes(s.name)) b.unbekannt.push(s.name);
       continue;
     }
     if (s.zustand !== "DONE") {

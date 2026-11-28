@@ -77,3 +77,11 @@ test("Export: gleiche Inhalte an mehreren Stellen und leere Dateien", () => {
   assert.equal(fs.readFileSync(path.join(ziel, "y", "b.txt"), "utf8"), "gleich\n");
   assert.equal(fs.readFileSync(path.join(ziel, "leer.txt"), "utf8"), "");
 });
+
+// Unter Windows lässt sich a:b.txt gar nicht erst anlegen (Doppelpunkt trennt einen Datenstrom ab).
+test("Doppelpunkt im Namen bricht den Export unter macOS und Linux nicht ab", { skip: process.platform === "win32" }, () => {
+  const repo = repoAnlegen({ "a:b.txt": "x\n", "ok.txt": "y\n" });
+  const ziel = path.join(tmp("export"), "quelle");
+  exportieren(repo, ziel);
+  assert.equal(fs.readFileSync(path.join(ziel, "a:b.txt"), "utf8"), "x\n");
+});

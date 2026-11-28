@@ -47,7 +47,9 @@ export function baumEintraege(roh) {
 // nicht anlegbar ist (etwa ein Doppelpunkt unter Windows). Wirft bei Ausbruchsversuchen.
 export function pfadTeile(name) {
   const teile = name.split("/");
-  if (!name || name.startsWith("/") || /^[A-Za-z]:/.test(name) || name.includes("\\") || name.includes("\0") || teile.some((t) => t === "" || t === "." || t === "..")) {
+  // Ein Doppelpunkt (etwa a:b.txt) ist unter macOS und Linux ein normaler Name; unter Windows
+  // fängt ihn windowsNameUngueltig ab, bevor ein Pfad entsteht.
+  if (!name || name.startsWith("/") || name.includes("\\") || name.includes("\0") || teile.some((t) => t === "" || t === "." || t === "..")) {
     throw new ExportFehler(`unsicherer Pfad im Commit: ${name}`, "archiv");
   }
   if (WIN && teile.some(windowsNameUngueltig)) return null;
@@ -90,7 +92,15 @@ export function exportieren(repo, ziel, { git = "git", commit = "HEAD" } = {}) {
     else throw new ExportFehler(`unbekannter Eintrag ${e.typ} für ${e.name}`, "archiv");
   }
   fs.mkdirSync(ziel, { recursive: true });
-  for (const teile of ordner) fs.mkdirSync(path.join(ziel, ...teile), { recursive: true });
+  const ordnerAnlegen = (abs, name) => {
+    try {
+      fs.mkdirSync(abs, { recursive: true });
+    } catch (err) {
+      // etwa Datei foo und Ordner Foo/ auf einem Dateisystem ohne Unterscheidung der Schreibweise
+      throw new ExportFehler(`Ordner für ${name} nicht anlegbar (${err.code || err.message})`, "datei");
+    }
+  };
+  for (const teile of ordner) ordnerAnlegen(path.join(ziel, ...teile), teile.join("/"));
   const jeSha = new Map();
   for (const d of dateien) {
     if (!jeSha.has(d.sha)) jeSha.set(d.sha, []);
@@ -100,7 +110,7 @@ export function exportieren(repo, ziel, { git = "git", commit = "HEAD" } = {}) {
   blobsLesen(git, repo, [...jeSha.keys()], (sha, daten) => {
     for (const d of jeSha.get(sha)) {
       const abs = path.join(ziel, ...d.teile);
-      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      ordnerAnlegen(path.dirname(abs), d.name);
       try {
         fs.writeFileSync(abs, daten, { flag: "wx" });
       } catch (err) {

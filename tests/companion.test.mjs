@@ -77,3 +77,8 @@ test("result zeigt den jüngsten Lauf des aktuellen Repos", () => {
   assert.equal(aufruf(["result", "--run", "../x"], a, env).status, 1);
   assert.equal(aufruf(["result"], tmp("kein-repo"), env).stdout, "B neu");
 });
+
+test("Wörter mit -- im Schwerpunkt sind Text, keine Optionen", () => {
+  const repo = repoAnlegen({ "a.txt": "eins\n" });
+  assert.equal(aufruf(["adversarial-review", `--cwd ${repo} --base HEAD Prüfe --output-format und --rechnen aus`]).status, 5);
+});

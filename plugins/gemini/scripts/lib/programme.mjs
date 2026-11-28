@@ -42,22 +42,30 @@ function kandidaten(name) {
   return [];
 }
 
-// Sucht name in den absoluten Einträgen des PATH (relative Einträge wie "." zählen nicht).
-export function imPfad(name) {
+// Alle Treffer für name in den absoluten Einträgen des PATH (relative Einträge wie "." zählen
+// nicht), unter macOS und Linux nur ausführbare Dateien.
+export function imPfadAlle(name) {
   const endungen = WIN ? [".exe"] : [""];
+  const treffer = [];
   for (const ordner of String(process.env.PATH || process.env.Path || "").split(path.delimiter)) {
     const o = ordner.replace(/^"(.*)"$/, "$1");
     if (!o || !path.isAbsolute(o)) continue;
     for (const endung of endungen) {
       const p = path.join(o, name + endung);
       try {
-        if (fs.statSync(p).isFile()) return p;
+        if (!fs.statSync(p).isFile()) continue;
+        if (!WIN) fs.accessSync(p, fs.constants.X_OK);
+        if (!treffer.includes(p)) treffer.push(p);
       } catch {
-        // nicht in diesem Ordner
+        // nicht in diesem Ordner oder nicht ausführbar
       }
     }
   }
-  return null;
+  return treffer;
+}
+
+export function imPfad(name) {
+  return imPfadAlle(name)[0] || null;
 }
 
 // Liefert { bin, version, quelle } mit absolutem bin oder null. Eine Umgebungsvariable hat Vorrang,
@@ -72,10 +80,9 @@ export function finde(name, umgebung) {
     cache.set(name, null);
     return null;
   }
-  const ausPfad = vorgabe ? null : imPfad(name);
   const liste = vorgabe
     ? [[vorgabe, umgebung]]
-    : [...(ausPfad ? [[ausPfad, "PATH"]] : []), ...kandidaten(name).map((k) => [k, "Installationsordner"])];
+    : [...imPfadAlle(name).map((p) => [p, "PATH"]), ...kandidaten(name).map((k) => [k, "Installationsordner"])];
   for (const [bin, quelle] of liste) {
     if (!path.isAbsolute(bin) || !fs.existsSync(bin)) continue;
     const v = version(bin);

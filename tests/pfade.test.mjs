@@ -46,6 +46,6 @@ test("aufloesen folgt keinen Verknüpfungen", { skip: WIN }, () => {
 });
 
 test("Windows-Gerätenamen mit hochgestellten Ziffern und Endung", () => {
-  for (const n of ["COM¹.txt", "lpt²", "Com³.log", "nul.tar.gz"]) assert.equal(windowsNameUngueltig(n), true, n);
+  for (const n of ["COM¹.txt", "lpt²", "Com³.log", "nul.tar.gz", "CON .txt", "aux   .md"]) assert.equal(windowsNameUngueltig(n), true, n);
   for (const n of ["com10.txt", "console.txt", "nullable.py"]) assert.equal(windowsNameUngueltig(n), false, n);
 });
