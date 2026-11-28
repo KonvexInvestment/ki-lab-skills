@@ -1,6 +1,6 @@
 {
   "name": "gemini",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Gemini als zweites Code-Review vor dem Merge über die Antigravity CLI (agy). Gemini liest nur einen Export des Commits und rechnet in einer abgeschotteten Python-Umgebung.",
   "author": {
     "name": "Konvex Investment",

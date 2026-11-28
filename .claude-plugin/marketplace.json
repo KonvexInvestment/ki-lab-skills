@@ -12,7 +12,7 @@
       "name": "gemini",
       "source": "./plugins/gemini",
       "description": "Gemini als zweites Code-Review in Claude Code über die Antigravity CLI (agy), nur lesend.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     }
   ]
 }
