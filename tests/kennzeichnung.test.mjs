@@ -30,7 +30,8 @@ test("Kommentar ist gültiges HTML und liest sich verlustfrei zurück, auch mit 
 });
 
 test("Ergebnis trägt den sichtbaren Hinweis und die Datei den Kommentar", () => {
-  const quelle = fs.readFileSync(path.join(PLUGIN, "scripts", "gemini-companion.mjs"), "utf8");
+  // Unter Windows checkt Git je nach Einstellung mit CRLF aus; verglichen wird die Form mit LF.
+  const quelle = fs.readFileSync(path.join(PLUGIN, "scripts", "gemini-companion.mjs"), "utf8").replace(/\r\n/g, "\n");
   assert.match(quelle, /out\.push\(`# Gemini-Review \(\$\{meta\.model\}\)`\);\n {2}out\.push\(""\);\n {2}out\.push\(`> \$\{HINWEIS\}`\);/);
   assert.match(quelle, /const datei = `\$\{kennzeichnungKommentar\(ki\)\}\\n\$\{rendered\}\\n`;/);
   assert.match(quelle, /fs\.writeFileSync\(path\.join\(runDir, "review\.md"\), datei\);/);
