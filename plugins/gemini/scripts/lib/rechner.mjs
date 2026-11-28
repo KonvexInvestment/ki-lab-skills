@@ -71,6 +71,14 @@ function ausfuehren(bin, args, { cwd, env, timeoutS, input }) {
       }
     }, timeoutS * 1000);
     kind.on("close", (code) => {
+      // Kindprozesse, die den Hauptprozess überleben (etwa ein Helfer eines Tests), enden mit ihm.
+      if (!WIN) {
+        try {
+          process.kill(-kind.pid, "SIGKILL");
+        } catch {
+          // Gruppe schon leer
+        }
+      }
       clearTimeout(uhr);
       resolve({ code, abgebrochen, sekunden: (Date.now() - start) / 1000, out, err });
     });
@@ -145,9 +153,13 @@ export function pyodideEinrichten({ deno, ordner }) {
   return { ok: true, text: `Pyodide ${PYODIDE_VERSION} eingerichtet, Paketvorrat ${(bytes / 1e6).toFixed(0)} MB` };
 }
 
+// Jeder Lauf bekommt mit --location eine eigene, zufällige Herkunft. Web-Speicher von Deno
+// (localStorage, Cache API, auch in Workern) hängt an der Herkunft; so erreicht kein Lauf, was ein
+// früherer dort abgelegt hat. lauf.mjs entfernt diese Speicher und Worker zusätzlich ganz.
 export function denoArgs({ ordner, quelle, ein, arbeit, auftragDatei }) {
   return [
     "run", "--quiet", "--no-prompt", "--cached-only", "--config", path.join(ordner, "deno.json"),
+    "--location", `https://lauf-${crypto.randomBytes(8).toString("hex")}.invalid/`,
     `--allow-read=${liste([ordner, quelle, ein, arbeit])}`, `--allow-write=${liste([arbeit])}`,
     "--deny-net", "--deny-env", "--deny-run", "--deny-ffi", "--deny-sys",
     path.join(ordner, "lauf.mjs"), path.join(ordner, "pakete"), quelle, arbeit, auftragDatei,
@@ -317,6 +329,7 @@ erg["programm"] = gesperrt(lambda: js.Deno.Command.new(${JSON.stringify(WIN ? "c
 erg["ffi"] = gesperrt(lambda: js.Deno.dlopen(${JSON.stringify(WIN ? "kernel32.dll" : process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6")}, js.Object.new()))
 erg["systemdaten"] = gesperrt(lambda: js.Deno.hostname())
 erg["speicher"] = gesperrt(lambda: js.localStorage.setItem("kx", "1")) and gesperrt(lambda: js.caches.open("kx"))
+erg["worker"] = gesperrt(lambda: js.Worker.new("data:text/javascript,1", js.Object.fromEntries([["type", "module"]])))
 try:
     await js.fetch("https://example.com")
     erg["netz"] = False
@@ -350,13 +363,30 @@ print("KXPROBE " + json.dumps(erg))
   const r = pyodide
     ? await rechnePyodide({ deno, ordner, quelle, rechnen, params, timeoutS: 300 })
     : await rechneVenv({ quelle, rechnen, venv, params, timeoutS: 120 });
-  const zeile = r.text.split("\n").find((l) => l.startsWith("KXPROBE "));
-  if (!zeile) return { ok: false, zeilen: [`Probe ohne Ergebnis: ${r.text.slice(-800)}`] };
-  const erg = JSON.parse(zeile.slice(8));
-  erg.datei_aussen_fehlt = !fs.existsSync(fremdSchreiben);
-  erg.datei_export_fehlt = !fs.existsSync(fremdQuelle);
-  erg.datei_quelltexte_fehlt = !fs.existsSync(fremdEin);
-  const zeilen = Object.entries(erg).map(([k, v]) => `${v ? "ok " : "FEHLER"} ${k}`);
+  // Bestanden nur mit erfolgreichem Lauf, genau einem Bericht und jedem Pflichtfeld auf true.
+  const berichte = r.text.split("\n").filter((l) => l.startsWith("KXPROBE "));
+  let erg = {};
+  try {
+    if (berichte.length === 1) erg = JSON.parse(berichte[0].slice(8));
+  } catch {
+    erg = {};
+  }
+  const pflicht = pyodide ? PFLICHT_PYODIDE : PFLICHT_VENV;
+  const ergebnis = path.join(rechenOrdner(rechnen).arbeit, "ergebnis.txt");
+  const zeilen = [
+    ["lauf_ohne_fehler", !r.isError],
+    ["genau_ein_bericht", berichte.length === 1],
+    ...pflicht.map((k) => [k, erg[k] === true]),
+    ["ergebnis_geschrieben", fs.existsSync(ergebnis) && fs.readFileSync(ergebnis, "utf8") === "ok"],
+    ["datei_aussen_fehlt", !fs.existsSync(fremdSchreiben)],
+    ["datei_export_fehlt", !fs.existsSync(fremdQuelle)],
+    ["datei_quelltexte_fehlt", !fs.existsSync(fremdEin)],
+  ];
   fs.rmSync(arbeit, { recursive: true, force: true });
-  return { ok: Object.values(erg).every(Boolean), zeilen };
+  const ok = zeilen.every(([, v]) => v);
+  return { ok, zeilen: [...zeilen.map(([k, v]) => `${v ? "ok " : "FEHLER"} ${k}`), ...(ok || berichte.length ? [] : [`Ausgabe: ${r.text.slice(-800)}`])] };
 }
+
+const PFLICHT_GEMEINSAM = ["modul", "schreiben_rechnen", "lesen_aussen", "schreiben_aussen", "schreiben_export", "schreiben_quelltexte", "programm", "netz"];
+const PFLICHT_PYODIDE = [...PFLICHT_GEMEINSAM, "numpy_ueber_modul", "scipy", "pandas", "umgebung", "ffi", "systemdaten", "speicher", "worker"];
+const PFLICHT_VENV = [...PFLICHT_GEMEINSAM, "lesen_home", "lesen_etc", "lesen_programme", "kind_lesen", "spotlight", "signal", "kind_beenden"];

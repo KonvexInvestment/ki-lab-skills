@@ -8,7 +8,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const WIN = process.platform === "win32";
-const GERAETE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)(\..*)?$/i;
+// Gerätenamen von Windows, auch mit Endung und mit den hochgestellten Ziffern ¹, ² und ³.
+const GERAETE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(\..*)?$/i;
 export const OBEN = /^(auftrag\.md|teil-\d{2,3}\.diff)$/;
 
 export class PfadFehler extends Error {}

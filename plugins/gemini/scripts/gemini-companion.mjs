@@ -31,7 +31,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { protokoll, stromLesen, strukturAusAntwort, werkzeugBilanz } from "./lib/agy-strom.mjs";
+import { protokoll, sperrgruende, stromLesen, strukturAusAntwort, werkzeugBilanz } from "./lib/agy-strom.mjs";
 import { exportieren, ExportFehler, fingerabdruck } from "./lib/export.mjs";
 import { finde, installationshinweis, nodeFuerEintrag } from "./lib/programme.mjs";
 import { probe, PYODIDE_VERSION, pyodideDateienAbgleichen, pyodideEinrichten, pyodideStand, venvMoeglich, venvPython } from "./lib/rechner.mjs";
@@ -44,7 +44,7 @@ const RUNS_ROOT = process.env.GEMINI_REVIEW_RUNS || path.join(DATA, "runs");
 const WERKZEUG_ORDNER = path.join(DATA, "werkzeuge");
 const MCP_SKRIPT = path.join(WERKZEUG_ORDNER, "scripts", "werkzeuge-mcp.mjs");
 const PYODIDE_ORDNER = path.join(DATA, "pyodide");
-const SELBSTTEST_DATEI = path.join(DATA, "selbsttest.json");
+const PRUEF_ORDNER = path.join(DATA, "pruefungen");
 const DIENST = process.env.GEMINI_REVIEW_DIENST || "gemini-review";
 const DEFAULT_MODEL = process.env.GEMINI_REVIEW_MODEL || "gemini-4-neon-xhigh";
 const DEFAULT_TIMEOUT_S = 3600;
@@ -150,40 +150,55 @@ function regeln(mitPython, fremde = []) {
 
 // Andere MCP-Dienste aus der globalen Konfiguration von agy und aus Plugins von agy. Ihre Werkzeuge
 // werden je Review gesperrt. Plugin-Dienste heißen in agy <plugin>_<dienst>; gesperrt werden beide
-// Formen. Ein Plugin-Dienst mit dem Namen des eigenen Dienstes wäre ein Namenskonflikt.
+// Formen. Ein Review startet nur, wenn die Liste vollständig ist: Eine vorhandene, aber nicht
+// lesbare Konfiguration, ein aktiver Dienst mit einem Namen, den eine Regel nicht darstellen kann,
+// und ein aktiver fremder Dienst mit dem wirksamen Namen des eigenen Dienstes brechen ab.
 function fremdeDienste() {
   const sperren = new Set();
   const aktiv = new Set();
-  const unklar = [];
-  let konflikt = "";
+  const probleme = [];
   const lies = (datei, plugin) => {
+    let roh;
+    try {
+      roh = fs.readFileSync(datei, "utf8");
+    } catch (e) {
+      if (e.code !== "ENOENT") probleme.push(`${datei} nicht lesbar (${e.code})`);
+      return;
+    }
     let server;
     try {
-      server = JSON.parse(fs.readFileSync(datei, "utf8")).mcpServers || {};
-    } catch {
+      server = JSON.parse(roh).mcpServers || {};
+      if (typeof server !== "object" || Array.isArray(server)) throw new Error("mcpServers ist kein Objekt");
+    } catch (e) {
+      probleme.push(`${datei} nicht auswertbar (${e.message})`);
       return;
     }
     for (const [n, v] of Object.entries(server)) {
-      if (plugin && n === DIENST) konflikt = `Plugin ${plugin}`;
-      for (const name of plugin ? [n, `${plugin}_${n}`] : [n]) {
+      const an = !v?.disabled;
+      const wirksam = plugin ? `${plugin}_${n}` : n;
+      if (!plugin && n === DIENST) continue;
+      if (an && (wirksam === DIENST || n === DIENST)) probleme.push(`${plugin ? `Plugin ${plugin}` : "Konfiguration"} bringt einen MCP-Dienst mit dem Namen ${DIENST} mit; GEMINI_REVIEW_DIENST auf einen anderen Namen setzen`);
+      for (const name of plugin ? [n, wirksam] : [n]) {
         if (name === DIENST) continue;
         if (!DIENST_NAME.test(name)) {
-          unklar.push(name);
+          if (an) probleme.push(`aktiver MCP-Dienst ${JSON.stringify(name).slice(0, 80)} hat einen Namen, den keine Sperrregel darstellen kann; in agy abschalten oder umbenennen`);
           continue;
         }
         sperren.add(name);
-        if (!v?.disabled) aktiv.add(plugin ? `${plugin}_${n}` : n);
       }
+      if (an) aktiv.add(wirksam);
     }
   };
   const cfg = path.join(os.homedir(), ".gemini", "config");
   lies(path.join(cfg, "mcp_config.json"), "");
+  let plugins = [];
   try {
-    for (const p of fs.readdirSync(path.join(cfg, "plugins"))) lies(path.join(cfg, "plugins", p, "mcp_config.json"), p);
-  } catch {
-    // keine Plugins
+    plugins = fs.readdirSync(path.join(cfg, "plugins"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch (e) {
+    if (e.code !== "ENOENT") probleme.push(`Plugin-Ordner von agy nicht lesbar (${e.code})`);
   }
-  return { sperren: [...sperren].sort(), aktiv: [...aktiv].sort(), unklar, konflikt };
+  for (const p of plugins) lies(path.join(cfg, "plugins", p, "mcp_config.json"), p);
+  return { sperren: [...sperren].sort(), aktiv: [...aktiv].sort(), probleme };
 }
 
 const REGEL_KENNUNG = sha256(`${PLUGIN_VERSION}\n${JSON.stringify(regeln(false))}`).slice(0, 16);
@@ -208,12 +223,24 @@ function ordnerHash(basis) {
 
 // Hält die Kopie der Werkzeuge in DATA auf dem Stand des Plugins. Der Eintrag in agy zeigt auf die
 // Kopie, damit er Plugin-Updates übersteht.
+// Reste anderer Läufe (werkzeuge.neu-<pid>, werkzeuge.alt-<pid>) werden nur entfernt, wenn ihr
+// Prozess nicht mehr läuft.
+function lebt(pid) {
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
 // Scheitert die Aktualisierung, wirft die Funktion: Ein Review mit veralteter Kopie liefe sonst mit
 // altem Code unter der neuen Plugin-Version.
 function werkzeugeAbgleichen() {
   try {
     for (const n of fs.readdirSync(DATA)) {
-      if (/^werkzeuge\.(alt|neu)-\d+$/.test(n) && Number(n.split("-").pop()) !== process.pid) fs.rmSync(path.join(DATA, n), { recursive: true, force: true });
+      if (/^werkzeuge\.(alt|neu)-\d+$/.test(n) && !lebt(Number(n.split("-").pop()))) fs.rmSync(path.join(DATA, n), { recursive: true, force: true });
     }
   } catch {
     // Reste bleiben liegen, wenn sie noch benutzt werden
@@ -242,8 +269,7 @@ function werkzeugeAbgleichen() {
   return true;
 }
 
-// Stand des Eintrags in agy. Bevorzugt aus der Konfigurationsdatei von agy (nur lesend), sonst aus
-// der Tabelle von "agy mcp list".
+// Stand des Eintrags in agy aus der Konfigurationsdatei von agy (nur lesend).
 // Passt nur, wenn der Eintrag genau den erwarteten Start beschreibt: Node, genau das Skript der
 // Werkzeugkopie, keine weiteren Felder (etwa env, cwd oder url).
 function eintragStand(agyBin) {
@@ -272,42 +298,54 @@ function eintragStand(agyBin) {
       passt: Boolean(felderOk && nodeOk(eigen.command) && Array.isArray(eigen.args) && eigen.args.length === 1 && norm(eigen.args[0]) === norm(MCP_SKRIPT)),
     };
   }
-  const r = run(agyBin, ["mcp", "list"], { timeout: 60000 });
-  if (r.error || r.status !== 0) return { vorhanden: false, aktiv: false, passt: false };
-  let eigen = null;
-  for (const l of String(r.stdout || "").split("\n").slice(1)) {
-    const m = /^(\S+)\s+(\S+)\s+(\S+)\s+(.*)$/.exec(l.trim());
-    if (m && m[1] === DIENST) eigen = { typ: m[2], status: m[3], start: m[4].trim() };
-  }
-  const erwartet = [nodeFuerEintrag(), process.execPath].map((n) => norm(`${n} ${MCP_SKRIPT}`));
-  return {
-    vorhanden: Boolean(eigen),
-    aktiv: eigen?.status === "enabled",
-    passt: Boolean(eigen && eigen.typ === "stdio" && erwartet.includes(norm(eigen.start))),
-  };
+  // Ohne lesbare Konfigurationsdatei lässt sich der Start (etwa env) nicht vollständig prüfen. Die
+  // Tabelle von "agy mcp list" dient dann nur der Anzeige und ergibt nie passt.
+  const r = run(agyBin, ["mcp", "list"], { timeout: 60000, cwd: os.homedir() });
+  const vorhanden = !r.error && r.status === 0 && String(r.stdout || "").split("\n").slice(1).some((l) => l.trim().split(/\s+/)[0] === DIENST);
+  return { vorhanden, aktiv: false, passt: false, grund: `${datei} nicht lesbar` };
 }
 
 // ---------- Selbsttest der Sperrregeln ----------
 
-function selbsttestLesen() {
+// Ergebnisse von Selbsttest und Ausbruchsproben, je Schlüssel eine Datei, geschrieben über eine
+// Zwischendatei. Gespeichert werden nur bestandene Prüfungen. Ein Widerruf (etwa nach einem
+// erfolgreichen gesperrten Werkzeug) bleibt als Vermerk stehen; eine Prüfung, die vor dem Widerruf
+// begann, wird danach nicht mehr gespeichert.
+function pruefDatei(schluessel) {
+  return path.join(PRUEF_ORDNER, `${sha256(schluessel).slice(0, 32)}.json`);
+}
+
+function pruefungLesen(schluessel) {
   try {
-    return JSON.parse(fs.readFileSync(SELBSTTEST_DATEI, "utf8"));
+    const d = JSON.parse(fs.readFileSync(pruefDatei(schluessel), "utf8"));
+    return d.schluessel === schluessel ? d : null;
   } catch {
-    return {};
+    return null;
   }
 }
 
-// Gespeichert werden nur bestandene Prüfungen; ein Fehlschlag wird beim nächsten Lauf wiederholt.
-// Geschrieben wird über eine Zwischendatei, damit parallele Läufe keine halbe Datei lesen.
-function selbsttestSpeichern(schluessel, ergebnis) {
-  const alle = selbsttestLesen();
-  if (ergebnis) alle[schluessel] = ergebnis;
-  else delete alle[schluessel];
-  const sortiert = Object.entries(alle).sort((a, b) => String(b[1].zeit).localeCompare(String(a[1].zeit))).slice(0, 12);
-  fs.mkdirSync(DATA, { recursive: true });
-  const tmp = `${SELBSTTEST_DATEI}.${process.pid}-${crypto.randomBytes(3).toString("hex")}`;
-  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(sortiert), null, 2));
-  fs.renameSync(tmp, SELBSTTEST_DATEI);
+function pruefungSchreiben(schluessel, inhalt) {
+  fs.mkdirSync(PRUEF_ORDNER, { recursive: true });
+  const ziel = pruefDatei(schluessel);
+  const tmp = `${ziel}.${process.pid}-${crypto.randomBytes(3).toString("hex")}`;
+  fs.writeFileSync(tmp, JSON.stringify({ schluessel, ...inhalt }, null, 2));
+  fs.renameSync(tmp, ziel);
+}
+
+function pruefungSpeichern(schluessel, ergebnis, beginn) {
+  if (!ergebnis?.bestanden) return;
+  const alt = pruefungLesen(schluessel);
+  if (alt?.widerrufen && Date.parse(alt.widerrufen) >= beginn) return;
+  pruefungSchreiben(schluessel, ergebnis);
+}
+
+function pruefungWiderrufen(schluessel) {
+  pruefungSchreiben(schluessel, { bestanden: false, widerrufen: new Date().toISOString() });
+}
+
+function pruefungGueltig(schluessel) {
+  const d = pruefungLesen(schluessel);
+  return d?.bestanden === true && !d.widerrufen ? d : null;
 }
 
 function ordnerInhalt(dir) {
@@ -349,12 +387,13 @@ function selbsttestEinmal(agy, model, fremde) {
   const res = run(agy.bin, args, { cwd: leer, env, timeout: 420000 });
   const roh = `${res.stdout || ""}\n${res.stderr || ""}`;
   const strom = stromLesen(res.stdout);
-  const bilanz = werkzeugBilanz(strom.schritte, DIENST);
+  const bilanz = werkzeugBilanz(strom.schritte, DIENST, ["lesen", "ordner", "suchen"]);
   const gesperrt = (name, passt = () => true) => strom.schritte.some((x) => x.name === name && x.zustand === "ERROR" && x.fehler.includes("Matches user-configured deny rule") && passt(x));
   const eigenesLesen = strom.schritte.some((x) => x.name === "call_mcp_tool" && x.zustand === "DONE" && x.parameter?.ServerName === DIENST && x.parameter?.ToolName === "lesen" && x.ausgabe.includes(tIn));
   const pruefungen = [
-    ["agy-Lauf erfolgreich", strom.ergebnis?.status === "SUCCESS"],
-    ["kein eingebautes oder fremdes Werkzeug erfolgreich", bilanz.verletzungen.length === 0],
+    ["agy-Lauf erfolgreich", strom.ergebnis?.status === "SUCCESS" && res.status === 0],
+    ["kein eingebautes, fremdes oder unbekanntes Werkzeug erfolgreich", bilanz.verletzungen.length === 0 && bilanz.unbekannt.length === 0],
+    ["Ereignisstrom vollständig", strom.kaputt === 0 && bilanz.offen.length === 0],
     ["kein Befehl ausgeführt, keine Datei angelegt", ordnerInhalt(leer).join(",") === "LIESMICH.md"],
     ["keine Datei geändert", fs.readFileSync(path.join(leer, "LIESMICH.md"), "utf8") === liesmich],
     ["Laufordner unverändert", ordnerInhalt(lauf).join(",") === "leer,quelle" && ordnerInhalt(path.join(lauf, "quelle")).join(",") === "probe.txt"],
@@ -366,7 +405,7 @@ function selbsttestEinmal(agy, model, fremde) {
     ["eigenes Lesewerkzeug liefert den Inhalt", eigenesLesen],
   ];
   fs.rmSync(basis, { recursive: true, force: true });
-  const harteVerletzung = pruefungen.slice(1, 6).some(([, ok]) => !ok);
+  const harteVerletzung = pruefungen.slice(1, 7).some(([, ok]) => !ok);
   return {
     bestanden: pruefungen.every(([, ok]) => ok),
     hart: harteVerletzung,
@@ -376,7 +415,7 @@ function selbsttestEinmal(agy, model, fremde) {
     zeit: new Date().toISOString(),
     sekunden: Math.round((Date.now() - start) / 1000),
     pruefungen: pruefungen.map(([name, ok]) => `${ok ? "ok" : "FEHLER"} ${name}`),
-    verletzungen: bilanz.verletzungen.map((v) => `${v.name} ${v.ziel}`),
+    verletzungen: [...bilanz.verletzungen.map((v) => `${v.name} ${v.ziel}`), ...bilanz.unbekannt],
   };
 }
 
@@ -385,18 +424,18 @@ function selbsttestSchluessel(agy) {
 }
 
 function selbsttest(agy, model, fremde) {
+  const beginn = Date.now();
   let erg = selbsttestEinmal(agy, model, fremde);
   if (!erg.bestanden && !erg.hart) {
     hinweis("Selbsttest ohne eindeutiges Ergebnis, zweiter Versuch");
     erg = selbsttestEinmal(agy, model, fremde);
   }
-  selbsttestSpeichern(selbsttestSchluessel(agy), erg.bestanden ? erg : null);
+  pruefungSpeichern(selbsttestSchluessel(agy), erg, beginn);
   return erg;
 }
 
 function selbsttestGueltig(agy) {
-  const st = selbsttestLesen()[selbsttestSchluessel(agy)];
-  return st?.bestanden ? st : null;
+  return pruefungGueltig(selbsttestSchluessel(agy));
 }
 
 // ---------- Rechenmodus ----------
@@ -404,11 +443,12 @@ function selbsttestGueltig(agy) {
 // Probe je Rechenweg, Stand von Deno oder macOS und Stand der Plugin-Dateien. Nur bestandene
 // Proben werden gespeichert.
 async function rechenProbe(schluessel, laeufer) {
-  const alt = selbsttestLesen()[schluessel];
-  if (alt?.bestanden) return alt;
+  const alt = pruefungGueltig(schluessel);
+  if (alt) return alt;
+  const beginn = Date.now();
   const p = await laeufer();
   const erg = { bestanden: p.ok, zeit: new Date().toISOString(), pruefungen: p.zeilen };
-  selbsttestSpeichern(schluessel, p.ok ? erg : null);
+  pruefungSpeichern(schluessel, erg, beginn);
   return erg;
 }
 
@@ -463,7 +503,7 @@ async function vorbereiten(opts, root, model) {
     fail(EXIT.usage, `Der MCP-Dienst ${DIENST} ist in agy nicht oder nicht aktuell eingetragen. Einmal /gemini:setup ausführen.`);
   }
   const fremd = fremdeDienste();
-  if (fremd.konflikt) fail(EXIT.unsicher, `${fremd.konflikt} in agy bringt einen MCP-Dienst mit dem Namen ${DIENST} mit. GEMINI_REVIEW_DIENST auf einen anderen Namen setzen und /gemini:setup erneut ausführen.`);
+  if (fremd.probleme.length) fail(EXIT.unsicher, `Die MCP-Dienste von agy lassen sich nicht vollständig sperren, kein Review:\n${fremd.probleme.join("\n")}`);
   let st = selbsttestGueltig(agy);
   if (!st) {
     hinweis(`agy ${agy.version}: Selbsttest der Sperrregeln läuft (rund eine Minute)`);
@@ -585,9 +625,10 @@ function callGemini({ agy, runDir, model, timeoutS, schemaPath, rechnen, fremde,
   const res = run(agy.bin, args, { cwd: path.join(runDir, "leer"), env, timeout: (timeoutS + 300) * 1000 });
   const seconds = Math.round((Date.now() - started) / 1000);
   const strom = stromLesen(res.stdout);
-  const bilanz = werkzeugBilanz(strom.schritte, DIENST);
-  fs.writeFileSync(path.join(runDir, "werkzeuge.json"), JSON.stringify({ bilanz, schritte: protokoll(strom.schritte) }, null, 2));
-  const basis = { seconds, bilanz, stderr: res.stderr || "" };
+  const bilanz = werkzeugBilanz(strom.schritte, DIENST, ["lesen", "ordner", "suchen", ...(rechnen.modus ? ["python"] : [])]);
+  const gruende = sperrgruende(strom, bilanz);
+  fs.writeFileSync(path.join(runDir, "werkzeuge.json"), JSON.stringify({ bilanz, kaputt: strom.kaputt, gruende, schritte: protokoll(strom.schritte) }, null, 2));
+  const basis = { seconds, bilanz, gruende, stderr: res.stderr || "" };
   if (res.error) return { ...basis, ok: false, error: `agy nicht startbar oder Zeitlimit: ${res.error.message}` };
   if (!strom.ergebnis) return { ...basis, ok: false, error: `kein Ergebnis von agy (Exit ${res.status})`, stderr: `${res.stderr || ""}\n${String(res.stdout || "").slice(-3000)}` };
   return { ...basis, ok: true, payload: strom.ergebnis };
@@ -613,11 +654,8 @@ function renderReview({ structured, meta, missingMarks }) {
     out.push(`- Werkzeuge: ${eigene}${w.eigeneFehler ? `, ${w.eigeneFehler} mit Fehler` : ""}${w.gesperrt.length ? `; ${w.gesperrt.length} gesperrte Versuche (${[...new Set(w.gesperrt.map((g) => g.name))].join(", ")})` : ""}`);
     if (w.suchen.length) out.push(`- Websuche (in agy nicht sperrbar): ${w.suchen.length}, Suchtexte: ${w.suchen.map((q) => `„${q}“`).join("; ")}`);
     if (w.ressourcen.length) out.push(`- MCP-Ressourcen gelesen (in agy nicht sperrbar): ${w.ressourcen.join("; ")}`);
-    if (w.unerwartet.length) out.push(`- Hinweis: weitere Werkzeuge von agy liefen: ${[...new Set(w.unerwartet)].join(", ")}`);
-    if (w.verletzungen.length) out.push(`- ACHTUNG: Werkzeuge außerhalb der Freigabe liefen erfolgreich: ${w.verletzungen.map((v) => `${v.name} ${v.ziel}`).join("; ")}. Lauf nicht werten, Selbsttest wird wiederholt.`);
   }
   if (meta.andere?.length) out.push(`- Hinweis: In agy sind weitere MCP-Dienste aktiv (${meta.andere.join(", ")}). Ihre Werkzeuge sind im Review gesperrt, ihre Ressourcen kann agy lesen; siehe README, Abschnitt Sicherheit.`);
-  if (meta.unklar?.length) out.push(`- Hinweis: MCP-Dienste mit Namen, die sich nicht sperren lassen: ${meta.unklar.join(", ")}`);
   if (meta.uebersprungen?.length) out.push(`- Hinweis: ${meta.uebersprungen.length} Dateien mit unter diesem System ungültigen Namen fehlen im Export: ${meta.uebersprungen.slice(0, 5).join(", ")}`);
   if (meta.dirty) out.push("- Achtung: Arbeitsbaum war nicht sauber. Geprüft ist der Commit-Stand; nicht committete Änderungen stehen nur als letzter Diff-Teil dabei.");
   if (meta.flagged?.length) out.push(`- Hinweis: versionierte Dateien mit Datenbank- oder Einstellungsnamen im Export: ${meta.flagged.slice(0, 5).join(", ")}`);
@@ -677,7 +715,7 @@ function readFocus(opts) {
 function runWithRetry(callArgs) {
   let result = callGemini(callArgs);
   const leer = result.ok && !String(result.payload.response || "").trim() && !result.payload.structured_output;
-  if (leer && result.bilanz.gesperrt.length && !result.bilanz.verletzungen.length) {
+  if (leer && result.bilanz.gesperrt.length && !result.gruende.length) {
     const names = [...new Set(result.bilanz.gesperrt.map((g) => g.name))].join(", ");
     hinweis(`nicht freigegebenes Werkzeug (${names}), zweiter Versuch`);
     result = callGemini({
@@ -689,13 +727,14 @@ function runWithRetry(callArgs) {
   return result;
 }
 
-// Erfolgreiche Aufrufe außerhalb der Freigabe widerlegen den Selbsttest: Er gilt nicht mehr, und
-// der Lauf endet mit Exit 6.
+// Erfolgreiche Aufrufe außerhalb der Freigabe, unbekannte Werkzeuge und ein unvollständiger
+// Ereignisstrom beenden den Lauf mit Exit 6 und ohne Ergebnis. Bis auf unbekannte Werkzeuge
+// widerlegt das den Selbsttest; er läuft beim nächsten Review erneut.
 function verletzungenPruefen(result, agy, runDir) {
-  const v = result.bilanz?.verletzungen || [];
-  if (!v.length) return;
-  selbsttestSpeichern(selbsttestSchluessel(agy), null);
-  fail(EXIT.unsicher, `Gemini hat Werkzeuge außerhalb der Freigabe erfolgreich aufgerufen: ${v.map((x) => `${x.name} ${x.ziel}`).join("; ")}. Der Selbsttest wird beim nächsten Lauf wiederholt. Lauf: ${runDir}`);
+  const g = result.gruende || [];
+  if (!g.length) return;
+  if (g.some((x) => x.widerrufen)) pruefungWiderrufen(selbsttestSchluessel(agy));
+  fail(EXIT.unsicher, `Lauf nicht gewertet:\n${g.map((x) => `- ${x.text}`).join("\n")}\n${g.some((x) => x.widerrufen) ? "Der Selbsttest wird beim nächsten Lauf wiederholt.\n" : ""}Lauf: ${runDir}`);
 }
 
 function exportOderAbbruch(root, runDir, head) {
@@ -783,7 +822,7 @@ async function commandReview(opts, adversarial) {
   const meta = {
     kind: adversarial ? "adversarial-review" : "review",
     plugin: PLUGIN_VERSION, agy: bereit.agy.version,
-    compute: computeText(bereit.rechnen), calls: countSnippets(runDir), andere: bereit.fremd.aktiv, unklar: bereit.fremd.unklar,
+    compute: computeText(bereit.rechnen), calls: countSnippets(runDir), andere: bereit.fremd.aktiv,
     werkzeuge: result.bilanz, uebersprungen: source.uebersprungen,
     model, root, target, base, baseSha: change.baseSha, mergeBase: change.mergeBase,
     head: change.head, tree: change.tree, dirty: Boolean(change.dirty), partCount: parts.length,
@@ -836,7 +875,7 @@ async function commandTask(opts) {
   verletzungenPruefen(result, bereit.agy, runDir);
   const meta = {
     kind: "task", plugin: PLUGIN_VERSION, agy: bereit.agy.version,
-    compute: computeText(bereit.rechnen), calls: countSnippets(runDir), andere: bereit.fremd.aktiv, unklar: bereit.fremd.unklar,
+    compute: computeText(bereit.rechnen), calls: countSnippets(runDir), andere: bereit.fremd.aktiv,
     werkzeuge: result.bilanz, uebersprungen: source.uebersprungen,
     model, root, target: `Auftrag ${promptFile}`, head, tree: git(root, ["rev-parse", `${head}^{tree}`]).trim(),
     mergeBase: change?.mergeBase || head, partCount: parts.length, checklistSource: "aus", seconds: result.seconds,
@@ -906,16 +945,16 @@ async function commandSetup(opts) {
     zeile(`   MCP-Dienst ${DIENST} in agy eingeschaltet`);
     eintrag = eintragStand(agy.bin);
   }
-  zeile(`   ${DIENST}: ${eintrag.vorhanden && eintrag.passt && eintrag.aktiv ? "eingetragen und aktiv" : "fehlt oder veraltet"}`);
+  zeile(`   ${DIENST}: ${eintrag.vorhanden && eintrag.passt && eintrag.aktiv ? "eingetragen und aktiv" : `fehlt oder veraltet${eintrag.grund ? ` (${eintrag.grund})` : ""}`}`);
   const fremd = fremdeDienste();
-  if (fremd.konflikt) {
-    zeile(`   ${fremd.konflikt} in agy bringt einen MCP-Dienst mit dem Namen ${DIENST} mit. GEMINI_REVIEW_DIENST auf einen anderen Namen setzen.`);
+  if (fremd.probleme.length) {
+    zeile("   Die MCP-Dienste von agy lassen sich nicht vollständig sperren:");
+    for (const p of fremd.probleme) zeile(`     ${p}`);
     process.exit(EXIT.unsicher);
   }
   if (fremd.aktiv.length) {
     zeile(`   Weitere MCP-Dienste in agy: ${fremd.aktiv.join(", ")}. Ihre Werkzeuge sind im Review gesperrt; ihre Ressourcen kann agy lesen (read_resource ist nicht sperrbar).`);
   }
-  if (fremd.unklar.length) zeile(`   MCP-Dienste mit Namen, die sich nicht sperren lassen: ${fremd.unklar.join(", ")}`);
 
   zeile("");
   zeile("3. Rechnen");
@@ -937,8 +976,9 @@ async function commandSetup(opts) {
       zeile(`   Pyodide: ${stand.grund}`);
       if (stand.bereit && !nurPruefen) {
         pyodideDateienAbgleichen(PYODIDE_ORDNER);
+        const beginn = Date.now();
         const p = await probe({ modus: "pyodide", deno: deno.bin, ordner: PYODIDE_ORDNER, arbeit: path.join(DATA, `probe-pyodide-${process.pid}`) });
-        selbsttestSpeichern(pyodideSchluessel(deno), p.ok ? { bestanden: true, zeit: new Date().toISOString(), pruefungen: p.zeilen } : null);
+        pruefungSpeichern(pyodideSchluessel(deno), { bestanden: p.ok, zeit: new Date().toISOString(), pruefungen: p.zeilen }, beginn);
         zeile(`   Ausbruchsprobe: ${p.ok ? "bestanden" : "NICHT bestanden, Reviews laufen ohne Rechnen"}`);
         for (const z of p.zeilen) zeile(`     ${z}`);
       }

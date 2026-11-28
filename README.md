@@ -105,6 +105,8 @@ Geprüft wird immer der committete Stand. Nicht committete Änderungen sieht Gem
 - Die Websuche. Der Auftrag verbietet sie, Gemini hat dabei nur den Commit im Kontext, und jede Suche steht mit Suchtext im Kopf des Reviews.
 - Ressourcen anderer MCP-Dienste, die in `agy` eingetragen sind (ihre Werkzeuge sind gesperrt). Sind solche Dienste aktiv, nennt das Review sie im Kopf. Für vertrauliche Repos empfiehlt es sich, nur `gemini-review` aktiv zu lassen (`agy mcp disable <name>`).
 
+Lässt sich die Liste der anderen Dienste nicht vollständig lesen, oder trägt ein aktiver Dienst einen Namen, den keine Sperrregel darstellen kann, startet kein Review. Dasselbe gilt, wenn `agy` ein Werkzeug ausführt, das das Plugin nicht kennt; dann ist meist ein Update des Plugins nötig.
+
 **Daten bei Google.** Auftrag, Diff und die Dateien, die Gemini liest, gehen an Google. Es gelten die Bedingungen des eigenen Google-Kontos. Zugangsdaten, Kontonummern oder persönliche Daten gehören weder in den Code noch in einen Schwerpunkttext.
 
 `agy` sollte nie ohne die Regeln des Plugins auf ein Repo losgelassen werden: Ohne Sperren führt es Befehle und Schreibzugriffe ohne Nachfrage aus.
@@ -146,7 +148,7 @@ Danach in Claude Code `/reload-plugins`. Ändert eine neue Fassung die Werkzeuge
 
 ### Ablage und Deinstallation
 
-Laufordner, Werkzeuge, Pyodide und das Ergebnis des Selbsttests liegen unter `~/.claude/gemini-review/` (unter Windows `%USERPROFILE%\.claude\gemini-review\`). Laufordner bleiben zur Nachschau liegen und lassen sich jederzeit löschen.
+Laufordner, Werkzeuge, Pyodide und die Ergebnisse von Selbsttest und Ausbruchsproben liegen unter `~/.claude/gemini-review/` (unter Windows `%USERPROFILE%\.claude\gemini-review\`). Laufordner bleiben zur Nachschau liegen und lassen sich jederzeit löschen.
 
 Deinstallation:
 

@@ -10,8 +10,9 @@ import { loadPyodide } from "npm:pyodide@0.27.7";
 
 // Web-Speicher von Deno (localStorage, Cache API) überdauert den Lauf und braucht keine
 // Dateirechte. Er wird entfernt, bevor Python startet, damit kein Review Daten an ein späteres
-// weitergeben kann.
-for (const name of ["localStorage", "sessionStorage", "caches"]) {
+// weitergeben kann. Worker fallen mit weg, weil jeder Worker eigene Speicher mitbringt; dazu hat
+// jeder Lauf eine eigene Herkunft (--location in scripts/lib/rechner.mjs).
+for (const name of ["localStorage", "sessionStorage", "caches", "Worker", "BroadcastChannel"]) {
   try {
     delete globalThis[name];
   } catch {

@@ -60,14 +60,21 @@ export function imPfad(name) {
   return null;
 }
 
-// Liefert { bin, version, quelle } mit absolutem bin oder null. Eine Umgebungsvariable hat Vorrang.
+// Liefert { bin, version, quelle } mit absolutem bin oder null. Eine Umgebungsvariable hat Vorrang,
+// gilt aber nur mit absolutem Pfad: Ein relativer Wert würde gegen den Arbeitsordner aufgelöst, also
+// gegen das geprüfte Repo.
 export function finde(name, umgebung) {
   if (cache.has(name)) return cache.get(name);
   let treffer = null;
   const vorgabe = umgebung && process.env[umgebung];
-  const ausPfad = imPfad(name);
+  if (vorgabe && !path.isAbsolute(vorgabe)) {
+    process.stderr.write(`gemini-companion: ${umgebung} braucht einen absoluten Pfad, Wert ignoriert\n`);
+    cache.set(name, null);
+    return null;
+  }
+  const ausPfad = vorgabe ? null : imPfad(name);
   const liste = vorgabe
-    ? [[path.resolve(vorgabe), umgebung]]
+    ? [[vorgabe, umgebung]]
     : [...(ausPfad ? [[ausPfad, "PATH"]] : []), ...kandidaten(name).map((k) => [k, "Installationsordner"])];
   for (const [bin, quelle] of liste) {
     if (!path.isAbsolute(bin) || !fs.existsSync(bin)) continue;

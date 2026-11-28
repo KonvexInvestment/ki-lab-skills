@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { aufloesen, PfadFehler, wurzelEintraege, zerlegen } from "../plugins/gemini/scripts/lib/pfade.mjs";
+import { aufloesen, PfadFehler, windowsNameUngueltig, wurzelEintraege, zerlegen } from "../plugins/gemini/scripts/lib/pfade.mjs";
 import { laufAnlegen, WIN } from "./hilfen.mjs";
 
 test("zerlegen lehnt absolute Pfade, Laufwerke, Doppelpunkte und .. ab", () => {
@@ -43,4 +43,9 @@ test("aufloesen folgt keinen Verknüpfungen", { skip: WIN }, () => {
   fs.symlinkSync(basis, path.join(lauf, "quelle", "ordnerlink"));
   assert.throws(() => aufloesen(lauf, "quelle/link.txt"), /Verknüpfungen/);
   assert.throws(() => aufloesen(lauf, "quelle/ordnerlink/aussen.txt"), /Verknüpfungen/);
+});
+
+test("Windows-Gerätenamen mit hochgestellten Ziffern und Endung", () => {
+  for (const n of ["COM¹.txt", "lpt²", "Com³.log", "nul.tar.gz"]) assert.equal(windowsNameUngueltig(n), true, n);
+  for (const n of ["com10.txt", "console.txt", "nullable.py"]) assert.equal(windowsNameUngueltig(n), false, n);
 });

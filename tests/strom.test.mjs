@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { stromLesen, strukturAusAntwort, werkzeugBilanz } from "../plugins/gemini/scripts/lib/agy-strom.mjs";
+import { sperrgruende, stromLesen, strukturAusAntwort, werkzeugBilanz } from "../plugins/gemini/scripts/lib/agy-strom.mjs";
 
 const SPERRE = "permission check failed: Permission denied for x. Matches user-configured deny rule.";
 
@@ -56,7 +56,7 @@ test("Bilanz: erfolgreiche eingebaute und fremde Werkzeuge sind Verletzungen", (
   ].join("\n");
   const b = werkzeugBilanz(stromLesen(strom).schritte, "gemini-review");
   assert.deepEqual(b.verletzungen.map((v) => v.name), ["read_file", "run_command", "fremd/t", "browser_get_dom"]);
-  assert.deepEqual(b.unerwartet, ["etwas_neues"]);
+  assert.deepEqual(b.unbekannt, ["etwas_neues"]);
   assert.deepEqual(b.ressourcen, ["fremd"]);
   assert.deepEqual(b.offen, ["edit_file"]);
 });
@@ -71,4 +71,27 @@ test("Antwort: strukturiert, im Codeblock, mit Vortext, sonst null", () => {
   assert.equal(strukturAusAntwort({ response: "kein JSON" }), null);
   assert.equal(strukturAusAntwort({ structured_output: { a: 1 }, response: "" }), null);
   assert.equal(strukturAusAntwort(null), null);
+});
+
+test("Bilanz: eigenes Werkzeug außerhalb der Liste ist eine Verletzung, offene eigene Schritte nicht", () => {
+  const strom = [
+    schritt(1, "call_mcp_tool", "DONE", { parameters: { ServerName: "gemini-review", ToolName: "python", Arguments: {} } }),
+    schritt(2, "call_mcp_tool", "ACTIVE", { parameters: { ServerName: "gemini-review", ToolName: "lesen", Arguments: {} } }),
+    schritt(3, "search_web", "ACTIVE", { parameters: { query: "x" } }),
+  ].join("\n");
+  const b = werkzeugBilanz(stromLesen(strom).schritte, "gemini-review", ["lesen", "ordner", "suchen"]);
+  assert.deepEqual(b.verletzungen.map((v) => v.name), ["gemini-review/python"]);
+  assert.deepEqual(b.offen, []);
+});
+
+test("Sperrgründe: Verletzung, offener Schritt und kaputte Zeile widerrufen, unbekanntes Werkzeug nicht", () => {
+  const leer = { verletzungen: [], offen: [], unbekannt: [] };
+  assert.deepEqual(sperrgruende({ kaputt: 0 }, leer), []);
+  assert.equal(sperrgruende({ kaputt: 1 }, leer)[0].widerrufen, true);
+  assert.equal(sperrgruende({ kaputt: 0 }, { ...leer, offen: ["edit_file"] })[0].widerrufen, true);
+  assert.equal(sperrgruende({ kaputt: 0 }, { ...leer, verletzungen: [{ name: "read_file", ziel: "/x" }] })[0].widerrufen, true);
+  const u = sperrgruende({ kaputt: 0 }, { ...leer, unbekannt: ["neu", "neu"] });
+  assert.equal(u.length, 1);
+  assert.equal(u[0].widerrufen, false);
+  assert.match(u[0].text, /neu\./);
 });

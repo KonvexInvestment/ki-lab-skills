@@ -10,8 +10,9 @@ const SPERRMELDUNG = "Matches user-configured deny rule";
 // Browser, Unteragenten). Die Namen im Strom weichen teils von der Werkzeugliste in init ab
 // (read_file statt view_file), deshalb ein Muster statt einer festen Liste.
 const GEFAEHRLICH = /(file|command|_dir$|grep|find_by_name|url|browser|notebook|sed_|replace|subagent|workflow|schedule|knowledge|inbox|send_message|generate_image)/;
-// Harmlose Verwaltungswerkzeuge.
-const HARMLOS = new Set(["finish", "wait", "wait_5_seconds", "list_permissions", "ask_question", "ask_permission", "ask_custom_permission", "manage_task"]);
+// Verwaltungswerkzeuge ohne Zugriff auf Dateien, Befehle oder Netz. Jedes andere Werkzeug, das
+// erfolgreich läuft und hier nicht steht, sperrt den Lauf.
+const HARMLOS = new Set(["finish", "wait", "wait_5_seconds", "list_permissions"]);
 
 // Liest den Strom. Liefert { ergebnis, schritte, init, kaputt } mit je Werkzeugschritt dem letzten
 // Zustand.
@@ -54,28 +55,32 @@ function kurz(wert, n = 200) {
   return t.length > n ? `${t.slice(0, n)} …` : t;
 }
 
-// Ordnet die Werkzeugschritte ein. dienst ist der Name des eigenen MCP-Dienstes.
+// Ordnet die Werkzeugschritte ein. dienst ist der Name des eigenen MCP-Dienstes, erlaubt die Liste
+// seiner Werkzeuge in diesem Lauf.
 // - eigene: Aufrufe der eigenen Werkzeuge je Name (erfolgreich und mit Fehler)
 // - gesperrt: von einer Sperrregel abgewiesene Versuche
 // - suchen: Websuchen mit Suchtext (nicht sperrbar, nur sichtbar)
 // - ressourcen: gelesene MCP-Ressourcen (nicht sperrbar, nur sichtbar)
 // - verletzungen: erfolgreiche Aufrufe, die die Sperren hätten verhindern müssen
-// - unerwartet: andere erfolgreiche Aufrufe
-export function werkzeugBilanz(schritte, dienst) {
-  const b = { eigene: {}, eigeneFehler: 0, gesperrt: [], suchen: [], ressourcen: [], verletzungen: [], unerwartet: [], offen: [] };
+// - unbekannt: erfolgreiche Aufrufe von Werkzeugen, die das Plugin nicht kennt
+// - offen: Schritte ohne Abschluss außer eigenen Werkzeugen und Websuche (Ausgang unklar)
+// Verletzungen, unbekannte und offene Schritte sperren den Lauf.
+export function werkzeugBilanz(schritte, dienst, erlaubt = ["lesen", "ordner", "suchen", "python"]) {
+  const b = { eigene: {}, eigeneFehler: 0, gesperrt: [], suchen: [], ressourcen: [], verletzungen: [], unbekannt: [], offen: [] };
   for (const s of schritte) {
     const p = s.parameter && typeof s.parameter === "object" ? s.parameter : {};
+    const eigen = s.name === "call_mcp_tool" && p.ServerName === dienst && erlaubt.includes(p.ToolName);
     if (s.zustand === "ERROR") {
       if (s.fehler.includes(SPERRMELDUNG)) b.gesperrt.push({ name: s.name, ziel: kurz(p.ServerName ? `${p.ServerName}/${p.ToolName}` : p.Path || p.CommandLine || p.Url || p, 160) });
-      else if (s.name === "call_mcp_tool" && p.ServerName === dienst) b.eigeneFehler += 1;
+      else if (eigen) b.eigeneFehler += 1;
       continue;
     }
     if (s.zustand !== "DONE") {
-      b.offen.push(s.name);
+      if (!eigen && s.name !== "search_web") b.offen.push(s.name);
       continue;
     }
     if (s.name === "call_mcp_tool") {
-      if (p.ServerName === dienst) b.eigene[p.ToolName] = (b.eigene[p.ToolName] || 0) + 1;
+      if (eigen) b.eigene[p.ToolName] = (b.eigene[p.ToolName] || 0) + 1;
       else b.verletzungen.push({ name: `${p.ServerName}/${p.ToolName}`, ziel: kurz(p.Arguments ?? {}) });
     } else if (s.name === "search_web") {
       b.suchen.push(kurz(p.query ?? p.Query ?? p, 160));
@@ -84,10 +89,20 @@ export function werkzeugBilanz(schritte, dienst) {
     } else if (GEFAEHRLICH.test(s.name)) {
       b.verletzungen.push({ name: s.name, ziel: kurz(p.Path || p.CommandLine || p.Url || p, 160) });
     } else if (!HARMLOS.has(s.name)) {
-      b.unerwartet.push(s.name);
+      b.unbekannt.push(s.name);
     }
   }
   return b;
+}
+
+// Gründe, aus denen ein Lauf nicht gewertet werden darf. widerrufen: der Selbsttest gilt nicht mehr.
+export function sperrgruende(strom, bilanz) {
+  const gruende = [];
+  if (bilanz.verletzungen.length) gruende.push({ widerrufen: true, text: `Werkzeuge außerhalb der Freigabe liefen erfolgreich: ${bilanz.verletzungen.map((v) => `${v.name} ${v.ziel}`).join("; ")}` });
+  if (bilanz.offen.length) gruende.push({ widerrufen: true, text: `Werkzeugschritte ohne Abschluss: ${[...new Set(bilanz.offen)].join(", ")}` });
+  if (strom.kaputt) gruende.push({ widerrufen: true, text: `${strom.kaputt} Zeilen im Ereignisstrom nicht lesbar` });
+  if (bilanz.unbekannt.length) gruende.push({ widerrufen: false, text: `agy hat Werkzeuge ausgeführt, die das Plugin nicht kennt: ${[...new Set(bilanz.unbekannt)].join(", ")}. Vermutlich ist ein Update des Plugins nötig.` });
+  return gruende;
 }
 
 // Kurzfassung der Schritte für die Ablage im Laufordner, ohne Werkzeugausgaben.
