@@ -19,7 +19,7 @@ test("zerlegen normalisiert Trenner und leere Teile", () => {
 });
 
 test("Windows-Gerätenamen und Namen mit Punkt am Ende sind gesperrt", { skip: !WIN }, () => {
-  for (const p of ["quelle/CON", "quelle/nul.txt", "quelle/com1", "quelle/a.", "quelle/a "]) {
+  for (const p of ["quelle/CON", "quelle/nul.txt", "quelle/com1", "quelle/a./x.py", "quelle/a /x.py", "quelle/b."]) {
     assert.throws(() => zerlegen(p), PfadFehler, p);
   }
 });

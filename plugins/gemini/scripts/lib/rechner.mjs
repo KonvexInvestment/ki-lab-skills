@@ -26,6 +26,12 @@ function liste(pfade) {
   return pfade.map((p) => p.replace(/,/g, ",,")).join(",");
 }
 
+// Deno prüft Rechte am echten Pfad. Temp-Ordner liegen unter macOS hinter einem Link (/var auf
+// /private/var) und unter Windows oft hinter einem kurzen 8.3-Namen; deshalb vorher auflösen.
+function echt(p) {
+  return fs.realpathSync.native(p);
+}
+
 function sha(datei) {
   return crypto.createHash("sha256").update(fs.readFileSync(datei)).digest("hex");
 }
@@ -110,8 +116,9 @@ export function pyodideDateienAbgleichen(ordner) {
 // Einrichtung mit Netz: Pyodide über npm, die Pakete über jsDelivr.
 export function pyodideEinrichten({ deno, ordner }) {
   pyodideDateienAbgleichen(ordner);
+  fs.mkdirSync(path.join(ordner, "pakete"), { recursive: true });
+  ordner = echt(ordner);
   const pakete = path.join(ordner, "pakete");
-  fs.mkdirSync(pakete, { recursive: true });
   const env = denoUmgebung();
   const inst = spawnSync(deno, ["install", "--quiet", "--entrypoint", "lauf.mjs", "holen.mjs"], { cwd: ordner, env, encoding: "utf8", timeout: 600000, windowsHide: true });
   if (inst.error || inst.status !== 0) return { ok: false, text: `deno install fehlgeschlagen: ${String(inst.stderr || inst.error?.message || "").trim().slice(-600)}` };
@@ -148,6 +155,7 @@ function naechsteNummer(rechnen) {
 // params: { code } oder { args }, dazu timeout_s.
 export async function rechnePyodide({ deno, ordner, quelle, rechnen, params, timeoutS }) {
   fs.mkdirSync(rechnen, { recursive: true });
+  [ordner, quelle, rechnen] = [ordner, quelle, rechnen].map(echt);
   const nr = naechsteNummer(rechnen);
   const auftrag = {};
   if (typeof params.code === "string" && params.code.trim()) {
