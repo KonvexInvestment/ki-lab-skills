@@ -29,6 +29,14 @@ test("Kommentar ist gültiges HTML und liest sich verlustfrei zurück, auch mit 
   assert.equal(kennzeichnungLesen("# Gemini-Review"), null);
 });
 
+test("Lesen: zweiter Kommentar, kaputtes JSON und Zeilentrenner im Modellnamen", () => {
+  const k = kiKennzeichnung({ modell: "gemini-4-neon-xhigh", plugin: "1.0.1" });
+  assert.deepEqual(kennzeichnungLesen(`${kennzeichnungKommentar(k)} <!-- {"andere":1} -->\n# Titel`), k);
+  assert.equal(kennzeichnungLesen("<!-- ki-kennzeichnung {kaputt} -->\n# Titel"), null);
+  const mitTrenner = kiKennzeichnung({ modell: "a\u2028b", plugin: "1.0.1" });
+  assert.deepEqual(kennzeichnungLesen(kennzeichnungKommentar(mitTrenner)), mitTrenner);
+});
+
 test("Ergebnis trägt den sichtbaren Hinweis und die Datei den Kommentar", () => {
   // Unter Windows checkt Git je nach Einstellung mit CRLF aus; verglichen wird die Form mit LF.
   const quelle = fs.readFileSync(path.join(PLUGIN, "scripts", "gemini-companion.mjs"), "utf8").replace(/\r\n/g, "\n");

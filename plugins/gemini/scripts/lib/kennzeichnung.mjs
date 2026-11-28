@@ -22,7 +22,14 @@ export function kennzeichnungKommentar(kennzeichnung) {
   return `<!-- ki-kennzeichnung ${json} -->`;
 }
 
+// Nicht gierig und über Zeilentrenner hinweg: " -->" kann im JSON nicht vorkommen, weil "--"
+// escapt ist. Kaputtes JSON gilt als fehlende Kennzeichnung.
 export function kennzeichnungLesen(text) {
-  const m = /^<!-- ki-kennzeichnung (\{.*\}) -->/.exec(String(text));
-  return m ? JSON.parse(m[1]) : null;
+  const m = /^<!-- ki-kennzeichnung (\{[\s\S]*?\}) -->/.exec(String(text));
+  if (!m) return null;
+  try {
+    return JSON.parse(m[1]);
+  } catch {
+    return null;
+  }
 }
