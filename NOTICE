@@ -34,6 +34,11 @@ Selbsttest):
 - plugins/gemini/scripts/gemini-companion.mjs (Ablauf nach
   scripts/codex-companion.mjs)
 
+Der Rahmen-Prompt am Anfang des Plugins plugins/deep-plan (Abschnitt
+„Deepen“ in skills/deep-plan/SKILL.md) folgt einem Prompt, der Felix
+Rieseberg (Anthropic) zugeschrieben wird; eine Originalquelle ist nicht
+bekannt.
+
 Alle übrigen Dateien sind eigene Arbeiten der Heitjan Finance GmbH.
 
 Pyodide (https://pyodide.org, Mozilla Public License 2.0) und die Pakete

@@ -13,6 +13,12 @@
       "source": "./plugins/gemini",
       "description": "Gemini als zweites Code-Review in Claude Code über die Antigravity CLI (agy), nur lesend.",
       "version": "1.0.1"
+    },
+    {
+      "name": "deep-plan",
+      "source": "./plugins/deep-plan",
+      "description": "Tiefer Plan für schwere Aufgaben, vor dem Bau von Codex oder Gemini geprüft.",
+      "version": "1.0.0"
     }
   ]
 }
