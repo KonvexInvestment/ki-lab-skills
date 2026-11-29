@@ -34,7 +34,7 @@ This is review round <N> of an implementation plan, a confirmation round.
 <insert: Access block of the reviewer>
 
 Findings from earlier rounds, from every reviewer, and how they were handled:
-<table: round, #, reviewer, severity, finding, disposition, change in the plan>
+<table: round, #, reviewer, severity, finding with file:line in your own words, disposition, change in the plan>
 
 Changes since the plan the previous round reviewed (unified diff):
 <diff>
@@ -51,6 +51,8 @@ Check:
 --- REVISED PLAN ---
 <plan text>
 ```
+
+Write the findings into the table without quoting file contents: Codex reads uncommitted files, and its findings would otherwise pass their contents on to Gemini and the provider behind it.
 
 ## Access block: Codex
 

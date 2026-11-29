@@ -33,7 +33,7 @@ for (const eintrag of marketplace.plugins) {
 
   const skills = path.join(REPO, eintrag.source, "skills");
   if (!fs.existsSync(skills)) continue;
-  for (const name of fs.readdirSync(skills)) {
+  for (const name of fs.readdirSync(skills, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)) {
     test(`Plugin ${eintrag.name}, Skill ${name}: Kopfdaten und Verweise`, () => {
       const datei = path.join(skills, name, "SKILL.md");
       const text = fs.readFileSync(datei, "utf8");

@@ -70,9 +70,9 @@ Done when every finding has a disposition in the log and the user has answered e
 
 ## 8. Review rounds 2 and 3
 
-Round 2 is a **confirmation round**: send every reviewer of the set the follow-up prompt with the revised plan, its diff against the plan the previous round reviewed, and the earlier findings of all reviewers with their dispositions. Run round 3 only when round 2 returns a P0 or P1, and only with the reviewers that returned one, with the same follow-up prompt. Integrate every round as in step 7. Three rounds is the ceiling; a P0 or P1 still open after the last round is a **blocker**.
+Round 2 is a **confirmation round**: send every active reviewer the follow-up prompt with the revised plan, its diff against the plan the previous round reviewed, and the earlier findings of all reviewers with their dispositions. Active are the reviewers of the set, minus any that failed and that the user has not called back. When round 1 returned no findings and the plan stayed unchanged, skip round 2 and go to approval. Run round 3 only when round 2 returns a P0 or P1, and only with the reviewers that returned one, with the same follow-up prompt. Integrate every round as in step 7. Three rounds is the ceiling; a P0 or P1 still open after the last round is a **blocker**.
 
-When a reviewer keeps finding new edge cases at the same spot, stop and propose a structural simplification to the user. Unresolved P2 and P3 findings from the last round go into the plan's residual risks.
+When a reviewer keeps finding new edge cases at the same spot, stop and propose a structural simplification to the user. Every P2 and P3 still open in the review log, from any round and reviewer, goes into the plan's residual risks.
 
 ## 9. Approval
 

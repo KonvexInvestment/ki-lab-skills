@@ -4,8 +4,8 @@ The **reviewer set** is Codex, Gemini, or both. Every reviewer gets the same rev
 
 ## Availability
 
-- **Codex:** `codex --version` succeeds.
-- **Gemini:** the gemini plugin (`gemini@ki-lab-skills`) is installed, `agy` is on the PATH, and the project is a git repository with at least one commit. The plugin's folder is the `installPath` of the `gemini@…` entry in `~/.claude/plugins/installed_plugins.json`; below it are the script `scripts/gemini-companion.mjs` and the plugin's own skill `skills/gemini-review/SKILL.md`.
+- **Codex:** `codex --version` succeeds and `codex login status` reports a login.
+- **Gemini:** the gemini plugin (`gemini@ki-lab-skills`) is installed, the project is a git repository with at least one commit, and `node "<installPath>/scripts/gemini-companion.mjs" setup --nur-pruefen` reports `agy`, the model and the `gemini-review` service as ready. The plugin finds `agy` on its own, also outside the PATH. A self-test not yet run for the current `agy` version still counts as ready: the first review runs it. The plugin's folder is the `installPath` of the `gemini@…` entry in `~/.claude/plugins/installed_plugins.json`; below it are the script `scripts/gemini-companion.mjs` and the plugin's own skill `skills/gemini-review/SKILL.md`.
 
 ## Codex
 
@@ -27,6 +27,6 @@ node "<installPath>/scripts/gemini-companion.mjs" task --cwd "<project root>" --
 
 Pass `--model` when the user's instructions name a Gemini model; otherwise the plugin's default applies. Leave out `--with-diff`: the plan travels inline in the prompt.
 
-Gemini reads only an export of the commit HEAD under `quelle/`, so uncommitted and untracked files appear in their committed state or not at all. Before every Gemini round, run `git status --porcelain -- <files the plan cites>` and list every hit in the Gemini access block, so Gemini marks statements about those files as unverified. The plugin wraps the prompt in its own tool rules and asks for an answer in German; a verdict line in either language counts.
+Gemini reads only an export of the commit HEAD under `quelle/`, so uncommitted and untracked files appear in their committed state or not at all. Before every Gemini round, run `git -C "<project root>" status --porcelain --ignored -- <the files the plan cites and the project instructions>` and list every hit in the Gemini access block, so Gemini marks statements about those files as unverified; name project instructions under `quelle/` only when they are committed unchanged. The plugin wraps the prompt in its own tool rules and asks for an answer in German; a verdict line in either language counts.
 
 Success: exit 0, and the output file is fresh, nonempty, and the answer below the plugin's header block holds a verdict line. Copy the header's notes on web searches and other MCP services into the review log. Every other exit is a failed round: handle the code as the plugin's skill says, and for exit 3 and exit 6 report the lines it names and leave Gemini out of that round.
