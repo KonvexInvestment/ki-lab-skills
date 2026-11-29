@@ -125,6 +125,8 @@ Die Quelltexte aller Rechnungen bleiben im Laufordner unter `rechnen/quelltexte/
 
 Jedes Review nennt im Kopf Commit, Dauer, Rechenweg, Zahl der Rechnungen und die genutzten Werkzeuge. Gemini muss jeden Teil des Diffs bis zum Ende lesen und dessen Kennwort zurückmelden; fehlt eines, gilt das Review als unvollständig.
 
+Jedes Ergebnis ist als KI-Ausgabe gekennzeichnet: sichtbar mit der Zeile „Erstellt von Gemini (KI). Vor der Übernahme prüfen.“ unter der Überschrift, maschinenlesbar mit dem Feld `ki_kennzeichnung` in `meta.json` (KI-erzeugt, Generator, Modell, Plugin-Version) und demselben Inhalt als Kommentar in der ersten Zeile von `review.md`.
+
 | Exit | Bedeutung |
 |---|---|
 | 0 | Review vollständig |

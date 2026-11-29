@@ -36,6 +36,7 @@ import { exportieren, ExportFehler, fingerabdruck } from "./lib/export.mjs";
 import { finde, installationshinweis, nodeFuerEintrag } from "./lib/programme.mjs";
 import { probe, PYODIDE_VERSION, pyodideDateienAbgleichen, pyodideEinrichten, pyodideStand, venvMoeglich, venvPython } from "./lib/rechner.mjs";
 import { inTeile } from "./lib/teile.mjs";
+import { HINWEIS, kennzeichnungKommentar, kiKennzeichnung } from "./lib/kennzeichnung.mjs";
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_VERSION = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, ".claude-plugin", "plugin.json"), "utf8")).version;
@@ -724,6 +725,8 @@ function renderReview({ structured, meta, missingMarks }) {
   const out = [];
   out.push(`# Gemini-Review (${meta.model})`);
   out.push("");
+  out.push(`> ${HINWEIS}`);
+  out.push("");
   out.push(`- Ziel: ${meta.target}`);
   out.push(`- Head ${meta.head.slice(0, 12)}, Tree ${meta.tree.slice(0, 12)}, Merge-Base ${meta.mergeBase.slice(0, 12)}`);
   out.push(`- Dauer ${meta.seconds} s, Diff in ${meta.partCount} ${meta.partCount === 1 ? "Teil" : "Teilen"}, Prüfliste: ${meta.checklistSource}`);
@@ -844,10 +847,12 @@ function laufAuswerten(runDir, source, before) {
 }
 
 function finishRun({ runDir, meta, result, missingMarks, outPath, rendered }) {
+  const ki = kiKennzeichnung({ modell: meta.model, plugin: PLUGIN_VERSION });
+  const datei = `${kennzeichnungKommentar(ki)}\n${rendered}\n`;
   fs.writeFileSync(path.join(runDir, "result.json"), JSON.stringify(result.payload ?? { error: result.error }, null, 2));
-  fs.writeFileSync(path.join(runDir, "meta.json"), JSON.stringify({ ...meta, missingMarks, rawResponse: undefined }, null, 2));
-  fs.writeFileSync(path.join(runDir, "review.md"), `${rendered}\n`);
-  if (outPath) fs.writeFileSync(path.resolve(process.cwd(), outPath), `${rendered}\n`);
+  fs.writeFileSync(path.join(runDir, "meta.json"), JSON.stringify({ ki_kennzeichnung: ki, ...meta, missingMarks, rawResponse: undefined }, null, 2));
+  fs.writeFileSync(path.join(runDir, "review.md"), datei);
+  if (outPath) fs.writeFileSync(path.resolve(process.cwd(), outPath), datei);
   process.stdout.write(`${rendered}\n\nLauf: ${runDir}\n`);
 }
 
