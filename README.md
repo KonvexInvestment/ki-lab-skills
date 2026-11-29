@@ -5,6 +5,7 @@ Plugins für [Claude Code](https://claude.com/claude-code) aus dem [Konvex KI-La
 | Plugin | Zweck |
 |---|---|
 | `gemini` | Gemini als zweites Code-Review vor dem Merge, nur lesend |
+| `deep-plan` | Tiefer Plan für schwere Aufgaben, vor dem Bau von Codex, Gemini oder beiden geprüft |
 
 ## Gemini-Review
 
@@ -164,8 +165,95 @@ agy mcp remove gemini-review
 
 Danach den Ordner `~/.claude/gemini-review/` löschen.
 
+## Deep Plan
+
+Das Plugin macht aus einer schweren Aufgabe einen tiefen Plan und lässt ihn von einem zweiten Modell prüfen, bevor gebaut wird. Claude vertieft die Aufgabe, klärt im Gespräch die Entscheidungen, die den Plan prägen, schreibt den Plan und gibt ihn Codex, Gemini oder beiden zur Prüfung. Ziel ist ein Plan, der tiefer wird, nicht größer: dieselbe Aufgabe, angegangen wie von einem Profi des Fachs, mit Arbeit an den Rohdaten und einem unabhängigen Nachweis, dass das Ergebnis stimmt.
+
+Jeder Lauf beginnt mit diesem Rahmen, nach einem Prompt, der Felix Rieseberg (Anthropic) zugeschrieben wird:
+
+> I want a deeper version of this task, not a bigger one. Before rewriting it: (1) say what a top professional in this field would do here that I'm not asking for; (2) name the rawest material they would start from instead of what has already been digested for me; (3) name the specific methods and tools they would use; (4) say what, other than you or me, would show the result is right. Then rewrite my prompt to ask for exactly that.
+
+### Ablauf
+
+1. **Orientieren.** Claude liest die Anweisungen des Projekts (etwa `CLAUDE.md` oder `AGENTS.md`) und den Code, den die Aufgabe berührt, und prüft, welche Prüfer bereitstehen.
+2. **Vertiefen.** Claude beantwortet die vier Fragen für die Aufgabe und schreibt sie als vertiefte Aufgabe neu. Was das Ergebnis richtiger oder belastbarer macht, kommt in den Plan; was die Aufgabe vergrößern würde, kommt als Frage zurück.
+3. **Erkunden.** Claude arbeitet mit Primärquellen (Code, Daten, rohe API-Antworten, offizielle Spezifikationen) und belegt jede Aussage über den Ist-Stand mit Datei und Zeile.
+4. **Fragen.** Claude stellt nur die Fragen, deren Antwort den Plan ändert, jede mit Optionen, Folgen und einer Empfehlung, und klärt, wer prüft: Codex, Gemini oder beide. Alles andere wird eine benannte Annahme.
+5. **Plan schreiben.** Der Plan folgt einer festen Vorlage und bleibt kurz: oben ein Kern mit Ziel, entscheidenden Festlegungen, Nachweisen und Etappen, darunter nur Zeilen, die ändern, was gebaut oder wie es nachgewiesen wird. Der Pflichtabschnitt „How we know it is right“ nennt für jedes Hauptergebnis einen unabhängigen Nachweis: Referenzwerte, amtliche Daten, Paritätstests, Nachspielen auf historischen Daten oder eine Live-Prüfung. Das Urteil eines Prüfers zählt nicht als Nachweis.
+6. **Prüfrunde 1.** Codex, Gemini oder beide prüfen den Plan nur lesend gegen den echten Code und die Regeln des Projekts und stufen Befunde von P0 bis P3 ein. Mit beiden laufen die Prüfer parallel mit demselben Auftrag.
+7. **Einarbeiten.** Claude führt gleiche Befunde beider Prüfer zusammen, prüft jeden am Code, übernimmt oder verwirft ihn mit Begründung und hält das im Prüfprotokoll fest. Würde ein Befund eine getroffene Entscheidung kippen, fragt Claude vorher nach.
+8. **Runden 2 und 3.** Runde 2 bestätigt, dass die Korrekturen stimmen, und sieht die Änderungen seit Runde 1. Runde 3 läuft nur, wenn Runde 2 noch ein P0 oder P1 findet, und nur mit dem Prüfer, der es fand. Ein P0 oder P1, das nach Runde 3 offen bleibt, kommt als Blocker zur Freigabe; offene P2 und P3 stehen als Restrisiken im Plan.
+9. **Freigabe.** Zur Freigabe kommen der fertige Plan, was die Prüfung geändert hat und was verworfen wurde. Gebaut wird erst danach, Etappe für Etappe, und zu Beginn jeder Etappe liest Claude die Plandatei erneut.
+
+Plan und Prüfprotokoll liegen nebeneinander im Planordner des Projekts, sonst in `docs/plans/`. Die Dateien des Skills sind englisch; Claude spricht in der Sprache des Nutzers und schreibt auch den Plan darin.
+
+### Voraussetzungen
+
+- Claude Code
+- Mindestens ein Prüfer, empfohlen beide:
+  - die [Codex CLI](https://github.com/openai/codex), installiert und angemeldet;
+  - das Plugin `gemini` aus diesem Repo samt Antigravity CLI, eingerichtet mit `/gemini:setup` (Abschnitt [Gemini-Review](#gemini-review)). Gemini liest nur den committeten Stand eines Git-Repos mit mindestens einem Commit; nicht committete Änderungen sieht es nicht.
+
+Steht kein Prüfer bereit oder scheitern in einer Runde alle Prüfaufrufe, bietet der Skill einen frischen Claude-Subagenten als Prüfer an und kennzeichnet dessen Prüfung als Prüfung durch dasselbe Modell. Ohne ihn kommt der Plan als ungeprüft zur Freigabe.
+
+### Installation
+
+In Claude Code nacheinander eingeben, jeden Befehl einzeln. Der erste entfällt, wenn der Marketplace schon für das Gemini-Review eingetragen ist:
+
+```
+/plugin marketplace add KonvexInvestment/ki-lab-skills
+/plugin install deep-plan@ki-lab-skills
+```
+
+Danach die Plugins neu laden (oder Claude Code neu starten):
+
+```
+/reload-plugins
+```
+
+Eine Einrichtung braucht deep-plan nicht. Wer den Skill schon als persönlichen Skill unter `~/.claude/skills/deep-plan/` hat, entfernt ihn vorher, sonst lädt er doppelt.
+
+### Nutzung
+
+`/deep-plan:deep-plan <Aufgabe>` startet einen Lauf. Es genügt auch die Bitte um einen tiefen Plan oder um einen Plan, den Codex oder Gemini prüft. Bei einer großen, riskanten oder unklaren Aufgabe bietet Claude den Skill in einem Satz von sich aus an und startet erst nach einem Ja.
+
+### Einstellungen
+
+Eine Einstellungsdatei gibt es nicht. Die eigenen Anweisungen (`CLAUDE.md`, `AGENTS.md`, Memory) gehen den Vorgaben des Skills vor und legen sie in Klartext fest, zum Beispiel:
+
+```markdown
+## deep-plan
+- Prüfer: Codex und Gemini.
+- Codex mit Modell <modell> und Aufwand xhigh, Gemini mit Modell <modell>.
+- Höchstens zwei Prüfrunden.
+- Vor jedem Auswahldialog die Optionen erst in einer normalen Nachricht erklären.
+```
+
+Ohne Angabe der Prüfer fragt Claude im Gespräch danach. Ohne Modell und Aufwand gelten die Vorgaben: für Codex die eigene Codex-Konfiguration (`~/.codex/config.toml`), für Gemini das Standardmodell des Plugins (oder `GEMINI_REVIEW_MODEL`).
+
+### Daten bei OpenAI und Google
+
+Der Prüfauftrag mit dem vollständigen Plan geht an OpenAI (Codex) beziehungsweise Google (Gemini), und beide lesen dazu Code des Projekts, Gemini nur aus dem Export des Commits. Es gelten die Bedingungen des eigenen Kontos. Zugangsdaten und persönliche Daten gehören nicht in den Plan.
+
+### Aktualisieren und Deinstallation
+
+Eine neue Fassung kommt im Terminal mit:
+
+```bash
+claude plugin marketplace update ki-lab-skills
+claude plugin update deep-plan@ki-lab-skills
+```
+
+Danach in Claude Code `/reload-plugins`. Deinstallation:
+
+```
+/plugin uninstall deep-plan@ki-lab-skills
+```
+
+Pläne und Prüfprotokolle bleiben im Projekt liegen.
+
 ## Lizenz
 
-Apache License 2.0, siehe [LICENSE](LICENSE). Teile des Gemini-Plugins sind Bearbeitungen aus [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc); die Einzelheiten stehen in [NOTICE](NOTICE).
+Apache License 2.0, siehe [LICENSE](LICENSE). Teile des Gemini-Plugins sind Bearbeitungen aus [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc); die Einzelheiten stehen in [NOTICE](NOTICE). Der Rahmen am Anfang von deep-plan folgt einem Prompt, der Felix Rieseberg (Anthropic) zugeschrieben wird.
 
 Dieses Projekt ist ein Angebot der Heitjan Finance GmbH (Konvex Investment) und kein Produkt von Anthropic, Google oder OpenAI.
