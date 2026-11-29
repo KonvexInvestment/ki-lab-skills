@@ -1,7 +1,7 @@
 {
   "name": "deep-plan",
   "version": "1.0.0",
-  "description": "Tiefer Plan für schwere Aufgaben: Claude vertieft die Aufgabe, klärt die Entscheidungen, schreibt den Plan und lässt ihn vor dem Bau von Codex, Gemini oder beiden prüfen.",
+  "description": "Tiefer Plan für schwere Aufgaben: Claude vertieft die Aufgabe, klärt die Entscheidungen, schreibt den Plan und lässt ihn vor dem Bau von Codex oder Gemini prüfen, bei heiklen Aufgaben von beiden.",
   "author": {
     "name": "Konvex Investment",
     "url": "https://konvexinvestment.de/ki-lab/"

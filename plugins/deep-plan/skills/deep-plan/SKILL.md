@@ -42,7 +42,7 @@ Done when every statement the plan will make about the current state has file:li
 
 Show the user the four answers and the deepened task, then ask the questions whose answers change the plan: scope items from step 2, design forks, trade-offs only the user can weigh. Give each question options with their consequences and a recommendation argued by the benefit to the end user; effort is a consequence, never the reason. Everything else becomes a stated assumption in the plan.
 
-Settle the reviewer set in the same interview. When the user's request or instructions name it, take that. Otherwise ask, offering only the available reviewers: **both** (recommended when both are available: two model families catch different problems; a round lasts as long as the slower reviewer), **Codex** alone (reads the working tree as it is), **Gemini** alone (reads the committed state only). With a single reviewer available, the set is that one, stated as an assumption.
+Settle the reviewer set in the same interview. When the user's request or instructions name it, take that. With a single reviewer available, the set is that one, stated as an assumption. With both available, ask: **Codex** alone (reads the working tree as it is), **Gemini** alone (reads the committed state only), or **both** (two model families catch different problems; a round lasts as long as the slower reviewer). Recommend one reviewer for an ordinary task, and both only for a high-stakes one: live systems, money, security, or data that cannot be restored.
 
 Use the user's own question format when they define one. Otherwise ask with AskUserQuestion: up to four questions per dialog, the recommended option first with "(Recommended)" in its label, more rounds as needed.
 

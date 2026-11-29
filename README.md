@@ -5,7 +5,7 @@ Plugins für [Claude Code](https://claude.com/claude-code) aus dem [Konvex KI-La
 | Plugin | Zweck |
 |---|---|
 | `gemini` | Gemini als zweites Code-Review vor dem Merge, nur lesend |
-| `deep-plan` | Tiefer Plan für schwere Aufgaben, vor dem Bau von Codex, Gemini oder beiden geprüft |
+| `deep-plan` | Tiefer Plan für schwere Aufgaben, vor dem Bau von Codex oder Gemini geprüft |
 
 ## Gemini-Review
 
@@ -167,7 +167,7 @@ Danach den Ordner `~/.claude/gemini-review/` löschen.
 
 ## Deep Plan
 
-Das Plugin macht aus einer schweren Aufgabe einen tiefen Plan und lässt ihn von einem zweiten Modell prüfen, bevor gebaut wird. Claude vertieft die Aufgabe, klärt im Gespräch die Entscheidungen, die den Plan prägen, schreibt den Plan und gibt ihn Codex, Gemini oder beiden zur Prüfung. Ziel ist ein Plan, der tiefer wird, nicht größer: dieselbe Aufgabe, angegangen wie von einem Profi des Fachs, mit Arbeit an den Rohdaten und einem unabhängigen Nachweis, dass das Ergebnis stimmt.
+Das Plugin macht aus einer schweren Aufgabe einen tiefen Plan und lässt ihn von einem zweiten Modell prüfen, bevor gebaut wird. Claude vertieft die Aufgabe, klärt im Gespräch die Entscheidungen, die den Plan prägen, schreibt den Plan und gibt ihn Codex oder Gemini zur Prüfung, bei heiklen Aufgaben auch beiden. Ziel ist ein Plan, der tiefer wird, nicht größer: dieselbe Aufgabe, angegangen wie von einem Profi des Fachs, mit Arbeit an den Rohdaten und einem unabhängigen Nachweis, dass das Ergebnis stimmt.
 
 Jeder Lauf beginnt mit diesem Rahmen, nach einem Prompt, der Felix Rieseberg (Anthropic) zugeschrieben wird:
 
@@ -178,10 +178,10 @@ Jeder Lauf beginnt mit diesem Rahmen, nach einem Prompt, der Felix Rieseberg (An
 1. **Orientieren.** Claude liest die Anweisungen des Projekts (etwa `CLAUDE.md` oder `AGENTS.md`) und den Code, den die Aufgabe berührt, und prüft, welche Prüfer bereitstehen.
 2. **Vertiefen.** Claude beantwortet die vier Fragen für die Aufgabe und schreibt sie als vertiefte Aufgabe neu. Was das Ergebnis richtiger oder belastbarer macht, kommt in den Plan; was die Aufgabe vergrößern würde, kommt als Frage zurück.
 3. **Erkunden.** Claude arbeitet mit Primärquellen (Code, Daten, rohe API-Antworten, offizielle Spezifikationen) und belegt jede Aussage über den Ist-Stand mit Datei und Zeile.
-4. **Fragen.** Claude stellt nur die Fragen, deren Antwort den Plan ändert, jede mit Optionen, Folgen und einer Empfehlung, und klärt, wer prüft: Codex, Gemini oder beide. Alles andere wird eine benannte Annahme.
+4. **Fragen.** Claude stellt nur die Fragen, deren Antwort den Plan ändert, jede mit Optionen, Folgen und einer Empfehlung, und klärt, wer prüft: Codex oder Gemini, bei heiklen Aufgaben beide. Alles andere wird eine benannte Annahme.
 5. **Plan schreiben.** Der Plan folgt einer festen Vorlage und bleibt kurz: oben ein Kern mit Ziel, entscheidenden Festlegungen, Nachweisen und Etappen, darunter nur Zeilen, die ändern, was gebaut oder wie es nachgewiesen wird. Der Pflichtabschnitt „How we know it is right“ nennt für jedes Hauptergebnis einen unabhängigen Nachweis: Referenzwerte, amtliche Daten, Paritätstests, Nachspielen auf historischen Daten oder eine Live-Prüfung. Das Urteil eines Prüfers zählt nicht als Nachweis.
-6. **Prüfrunde 1.** Codex, Gemini oder beide prüfen den Plan nur lesend gegen den echten Code und die Regeln des Projekts und stufen Befunde von P0 bis P3 ein. Mit beiden laufen die Prüfer parallel mit demselben Auftrag.
-7. **Einarbeiten.** Claude führt gleiche Befunde beider Prüfer zusammen, prüft jeden am Code, übernimmt oder verwirft ihn mit Begründung und hält das im Prüfprotokoll fest. Würde ein Befund eine getroffene Entscheidung kippen, fragt Claude vorher nach.
+6. **Prüfrunde 1.** Codex oder Gemini prüft den Plan nur lesend gegen den echten Code und die Regeln des Projekts und stuft Befunde von P0 bis P3 ein. Prüfen beide, laufen sie parallel mit demselben Auftrag.
+7. **Einarbeiten.** Claude führt bei zwei Prüfern gleiche Befunde zusammen, prüft jeden Befund am Code, übernimmt oder verwirft ihn mit Begründung und hält das im Prüfprotokoll fest. Würde ein Befund eine getroffene Entscheidung kippen, fragt Claude vorher nach.
 8. **Runden 2 und 3.** Runde 2 bestätigt, dass die Korrekturen stimmen, und sieht die Änderungen seit Runde 1. Runde 3 läuft nur, wenn Runde 2 noch ein P0 oder P1 findet, und nur mit dem Prüfer, der es fand. Ein P0 oder P1, das nach Runde 3 offen bleibt, kommt als Blocker zur Freigabe; offene P2 und P3 stehen als Restrisiken im Plan.
 9. **Freigabe.** Zur Freigabe kommen der fertige Plan, was die Prüfung geändert hat und was verworfen wurde. Gebaut wird erst danach, Etappe für Etappe, und zu Beginn jeder Etappe liest Claude die Plandatei erneut.
 
@@ -190,9 +190,11 @@ Plan und Prüfprotokoll liegen nebeneinander im Planordner des Projekts, sonst i
 ### Voraussetzungen
 
 - Claude Code
-- Mindestens ein Prüfer, empfohlen beide:
-  - die [Codex CLI](https://github.com/openai/codex), installiert und angemeldet;
+- Einer der beiden Prüfer genügt:
+  - die [Codex CLI](https://github.com/openai/codex), installiert und angemeldet, oder
   - das Plugin `gemini` aus diesem Repo samt Antigravity CLI, eingerichtet mit `/gemini:setup` (Abschnitt [Gemini-Review](#gemini-review)). Gemini liest nur den committeten Stand eines Git-Repos mit mindestens einem Commit; nicht committete Änderungen sieht es nicht.
+
+Wer beide hat, kann bei heiklen Aufgaben beide parallel prüfen lassen.
 
 Steht kein Prüfer bereit oder scheitern in einer Runde alle Prüfaufrufe, bietet der Skill einen frischen Claude-Subagenten als Prüfer an und kennzeichnet dessen Prüfung als Prüfung durch dasselbe Modell. Ohne ihn kommt der Plan als ungeprüft zur Freigabe.
 
@@ -223,7 +225,7 @@ Eine Einstellungsdatei gibt es nicht. Die eigenen Anweisungen (`CLAUDE.md`, `AGE
 
 ```markdown
 ## deep-plan
-- Prüfer: Codex und Gemini.
+- Prüfer: Gemini, bei Live-Systemen Codex und Gemini.
 - Codex mit Modell <modell> und Aufwand xhigh, Gemini mit Modell <modell>.
 - Höchstens zwei Prüfrunden.
 - Vor jedem Auswahldialog die Optionen erst in einer normalen Nachricht erklären.
@@ -233,7 +235,7 @@ Ohne Angabe der Prüfer fragt Claude im Gespräch danach. Ohne Modell und Aufwan
 
 ### Daten bei OpenAI und Google
 
-Der Prüfauftrag mit dem vollständigen Plan geht an OpenAI (Codex) beziehungsweise Google (Gemini), und beide lesen dazu Code des Projekts, Gemini nur aus dem Export des Commits. Es gelten die Bedingungen des eigenen Kontos. Zugangsdaten und persönliche Daten gehören nicht in den Plan.
+Der Prüfauftrag mit dem vollständigen Plan geht an OpenAI (Codex) beziehungsweise Google (Gemini), und der Prüfer liest dazu Code des Projekts, Gemini nur aus dem Export des Commits. Es gelten die Bedingungen des eigenen Kontos. Zugangsdaten und persönliche Daten gehören nicht in den Plan.
 
 ### Aktualisieren und Deinstallation
 
