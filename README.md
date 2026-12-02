@@ -286,7 +286,7 @@ Ein Treffer ist ein Kandidat, kein Befund: Ein `open(` im Lademodul ist richtig,
 ### Sprachen
 
 - **Python, Rust, TypeScript, JavaScript:** Der Scan zählt alle neun Prüfungen. Die Funktionen in TypeScript und JavaScript zerlegt er so wie der TypeScript-Compiler; abgeglichen an mehr als 130.000 Funktionen aus einem großen Tauri- und React-Projekt und 305 npm-Paketen, mit gleicher Start- und Endzeile und gleichem Namen.
-- **Go, Java, Kotlin, C#, Swift, C und C++, Scala, Dart, PHP:** Der Scan misst überlange und doppelte Funktionen (K5, K9). Die übrigen Prüfungen sucht Claude dort mit den Mustern der Sprache aus dem Prüfkatalog von Hand, und der Bericht sagt, welche Zahlen von Hand stammen.
+- **Go, Java, Kotlin, C#, Swift, C und C++, Scala, Dart, PHP:** Der Scan misst überlange und doppelte Funktionen (K5, K9). Für C, C++, Objective-C, Swift und PHP ist das an mehr als 11.000 Funktionen mit den Compilern abgeglichen, bis auf eine Handvoll mit gleicher Start- und Endzeile; Go, Java, Kotlin, C#, Scala und Dart sind an Beispielen geprüft. Die anderen sieben Prüfungen sucht Claude dort mit den Mustern der Sprache aus dem Prüfkatalog von Hand, und der Bericht sagt, welche Zahlen von Hand stammen.
 - **Alle anderen Sprachen** (Ruby, Elixir, Haskell, Shell und weitere): Die Prinzipien und Rezepte gelten genauso, nur ohne Scan. Der Bericht nennt sie als nicht gescannt.
 
 ### Rezepte

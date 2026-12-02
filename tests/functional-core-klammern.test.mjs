@@ -189,6 +189,76 @@ test("functional-core Klammersprachen: Kopf, K5, K9 und Hinweis auf Handsuche", 
   assert.match(out, /scan complete: K1 to K9\s*$/);
 });
 
+const SONDERFAELLE = {
+  "neu/werte.cpp": `struct V {
+    int a[4];
+    int& operator[](int i) { return a[i]; }
+    bool operator==(const V& o) const { return a[0] == o.a[0]; }
+    explicit operator bool() const { return true; }
+};
+static void (*waehle(int s))(int) {
+    return 0;
+}
+void liste() {
+    list_for_each(pos, kopf) {
+        zaehle(pos);
+    }
+}
+static int lock(void) { return 0; }
+int zweig(int x) {
+#if NEU
+    if (x) {
+#else
+    if (!x) {
+#endif
+        return 1;
+    }
+    return std::make_pair(f(x), T{ 0, 1 }).first;
+}
+`,
+  "neu/Ansicht.m": `@implementation Ansicht
+- (IBAction)tippen:(id)sender {
+    [self laden];
+}
++ (void)ladeMit:(int)a und:(int)b {
+}
+@end
+`,
+  "neu/Werte.swift": `struct Werte {
+    var stand: Int = 0 { didSet { print(stand) } }
+    var groesse: Int {
+        didSet { print(groesse) }
+    }
+    var doppelt: Int { stand * 2 }
+    func rechne() {
+        var x: Int
+        if Bool.random() { x = 1 } else { x = 2 }
+        _ = x
+    }
+}
+protocol P {
+    var y: Int { get set }
+}
+`,
+};
+
+test("functional-core Klammersprachen: Operatoren, Objective-C, #if-Zweige und Swift-Eigenschaften", () => {
+  const liste = funktionen(repoAnlegen(SONDERFAELLE)).map((f) => `${f.datei}:${f.start} ${f.laenge} ${f.name}`);
+  assert.deepEqual(liste, [
+    "neu/Werte.swift:6 1 doppelt",
+    "neu/Werte.swift:7 5 rechne",
+    "neu/Ansicht.m:2 3 tippen:",
+    "neu/Ansicht.m:5 2 ladeMit:und:",
+    "neu/werte.cpp:3 1 operator[]",
+    "neu/werte.cpp:4 1 operator==",
+    "neu/werte.cpp:5 1 operator bool",
+    "neu/werte.cpp:7 3 waehle",
+    "neu/werte.cpp:10 5 liste",
+    "neu/werte.cpp:15 1 lock",
+    "neu/werte.cpp:16 10 zweig",
+  ]);
+});
+
 test("functional-core Klammersprachen: --lang wählt eine Sprache", () => {
   const nur = funktionen(fixture(), "--lang", "swift");
   assert.deepEqual(nur.map((f) => f.name), ["summe", "init", "doppelt"]);

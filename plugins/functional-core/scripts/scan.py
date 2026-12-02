@@ -1288,13 +1288,27 @@ BRACE_LANGS = {
     "php": ((".php",), False, {"function"}),
 }
 BRACE_EXT = {e: lang for lang, (exts, _, _) in BRACE_LANGS.items() for e in exts}
+_CONTROL = {"if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "do", "try",
+            "case", "default"}
+# Words that look like a call before '(' in signature based languages, per language:
+# a C function may be called lock(), a Java method delete().
 BRACE_CONTROL = {
-    "if", "for", "while", "switch", "catch", "foreach", "using", "lock", "fixed", "synchronized",
-    "return", "sizeof", "typeof", "nameof", "alignof", "decltype", "new", "delete", "throw", "else",
-    "do", "try", "case", "when", "await", "yield", "super", "this", "assert", "checked",
-    "unchecked", "default", "static_assert", "requires", "constexpr", "defined", "__attribute__",
-    "noexcept", "guard", "repeat", "on", "with", "elif", "elseif", "match",
+    "c-cpp": _CONTROL | {"sizeof", "alignof", "_Alignof", "decltype", "typeof", "__typeof__", "delete",
+                         "static_assert", "_Static_assert", "requires", "constexpr", "consteval",
+                         "noexcept", "alignas", "__attribute__", "__declspec", "defined", "co_await",
+                         "co_return", "co_yield", "_Generic"},
+    "java": _CONTROL | {"synchronized", "assert", "super", "this"},
+    "csharp": _CONTROL | {"foreach", "using", "lock", "fixed", "checked", "unchecked", "sizeof", "typeof",
+                          "nameof", "when", "await", "yield", "base", "this", "stackalloc"},
+    "dart": _CONTROL | {"assert", "await", "yield", "super", "this", "rethrow"},
 }
+SWIFT_ACCESSORS = {"get", "set", "throws", "async", "mutating", "nonmutating"}
+CPP_MACRO = re.compile(r"[A-Z][A-Z0-9_]+")
+CPP_ATTRIBUTES = {"__attribute__", "__declspec"}
+# Words that never stand between the parameter list and the body of a C or C++
+# function: MACRO(args) followed by 'typedef enum {' is no definition.
+CPP_TAIL_STOP = {"typedef", "enum", "struct", "union", "class", "namespace", "static", "extern",
+                 "inline", "template", "using", "return", "if", "for", "while", "switch"}
 BRACE_TAIL_CALL = {"noexcept", "throw", "requires", "__attribute__", "alignas", "new", "decltype"}
 BRACE_NOT_BEFORE_NAME = {"new", "@", "class", "struct", "record", "interface", "enum", "union",
                          "->", "return", "throw", "case", "else", "goto", "#"}
@@ -1323,6 +1337,7 @@ def mask_brace(src: str, lang: str) -> str:
     i = 0
     php_code = lang != "php"
     line_start = True
+    directives = []
     while i < n:
         c = src[i]
         if not php_code:
@@ -1359,6 +1374,9 @@ def mask_brace(src: str, lang: str) -> str:
                     continue
                 j = e
                 break
+            m = re.match(r"#\s*(\w+)\s*(\S*)", src[i:j])
+            if m:
+                directives.append((i, j, m.group(1), m.group(2)))
             _blank(out, i, j)
             i = j
             continue
@@ -1368,8 +1386,16 @@ def mask_brace(src: str, lang: str) -> str:
                 if lang == "php" and src.startswith("?>", j):
                     break
                 j += 1
+                if lang == "c-cpp" and j < n and src[j] == "\n" and src[j - 1] == "\\":
+                    j += 1             # a backslash continues a // comment in C
             _blank(out, i, j)
             i = j
+            continue
+        if lang == "swift" and c == "#" and src.startswith("#/", i):
+            j = src.find("/#", i + 2)
+            j = n if j < 0 else j
+            _blank(out, i + 2, j)
+            i = j + 2
             continue
         if c == "/" and src.startswith("/*", i):
             depth, j = 1, i + 2
@@ -1436,6 +1462,14 @@ def mask_brace(src: str, lang: str) -> str:
             _blank(out, i + q, j)
             i = j + q
             continue
+        if lang == "swift" and c == '"':
+            j = _swift_string_end(src, i + 1)
+            if j < n and src[j] == '"':
+                _blank(out, i + 1, j)
+                i = j + 1
+                continue
+            i += 1
+            continue
         if c in "\"'":
             raw_str = lang == "dart" and i > 0 and src[i - 1] == "r"
             multiline = lang == "php"
@@ -1458,7 +1492,56 @@ def mask_brace(src: str, lang: str) -> str:
                 i = j if e is None else e.end()
                 continue
         i += 1
+    if directives:
+        _balance_if_branches(out, directives)
     return "".join(out)
+
+
+def _swift_string_end(src: str, j: int) -> int:
+    """Index of the closing quote of a one line Swift string whose text starts
+    at j; interpolations \\( ... ) may hold strings and parentheses."""
+    n = len(src)
+    while j < n and src[j] not in '"\n':
+        if src[j] == "\\" and src.startswith("(", j + 1):
+            depth, j = 1, j + 2
+            while j < n and depth and src[j] != "\n":
+                if src[j] == '"':
+                    j = _swift_string_end(src, j + 1) + 1
+                    continue
+                depth += {"(": 1, ")": -1}.get(src[j], 0)
+                j += 1
+            continue
+        j += 2 if src[j] == "\\" else 1
+    return j
+
+
+def _balance_if_branches(out: list, directives: list) -> None:
+    """Keep the braces of #if/#elif/#else groups balanced.
+
+    Only one branch of a group is compiled. When a branch opens or closes
+    braces, counting every branch would leave a brace without partner, so
+    only the first live branch stays. Branches of '#if 0' are dead code.
+    """
+    stack = []
+    for start, end, word, arg in directives:
+        if word in ("if", "ifdef", "ifndef"):
+            stack.append([word == "if" and arg == "0", end])
+        elif word in ("elif", "else", "elifdef", "elifndef"):
+            if stack:
+                stack[-1] += [start, end]
+        elif word == "endif" and stack:
+            group = stack.pop() + [start]
+            dead, bounds = group[0], group[1:]
+            branches = [(bounds[x], bounds[x + 1]) for x in range(0, len(bounds), 2)]
+            if dead:
+                _blank(out, *branches[0])
+                branches = branches[1:]
+            if len(branches) < 2:
+                continue
+            text = ["".join(out[a:b]) for a, b in branches]
+            if any(x.count("{") != x.count("}") for x in text):
+                for a, b in branches[1:]:
+                    _blank(out, a, b)
 
 
 def _brace_decl_start(toks: Tokens, k: int, signature: bool) -> int:
@@ -1487,6 +1570,13 @@ def _brace_decl_start(toks: Tokens, k: int, signature: bool) -> int:
         if s == "]" and t(p - 1) == "[":
             k = p - 1
             continue
+        if s == ")" and p in toks.match:          # __attribute__((x)), ATTRIBUTE_MACRO(args)
+            o = toks.match[p]
+            if toks.is_id(o - 1) and (t(o - 1) in CPP_ATTRIBUTES or (
+                    CPP_MACRO.fullmatch(t(o - 1)) and toks.line(o) == toks.line(p)
+                    and (o - 1 == 0 or toks.line(o - 2) < toks.line(o - 1)))):
+                k = o - 1
+                continue
         break
     return k
 
@@ -1531,7 +1621,7 @@ def _brace_tail_to_body(toks: Tokens, k: int, lang: str):
     """After the ')' of a signature: skip qualifiers, return types, throws and
     initializer lists up to the body '{'. None when this is no definition."""
     t = toks.t
-    colon = False
+    colon = throws = False
     while k < toks.n:
         s = t(k)
         if s == "{":
@@ -1568,11 +1658,94 @@ def _brace_tail_to_body(toks: Tokens, k: int, lang: str):
         if s == "=" and colon and lang == "dart":
             k += 1
             continue
+        if s == "," and not (colon or throws):
+            return None        # f(a), T{b}: a call, not a signature
+        if lang == "c-cpp" and s in CPP_TAIL_STOP:
+            return None
         if toks.kind[k] in ("id", "num") or s in ("::", ".", ",", "&", "*", "->", "?", "'", '"'):
+            throws = throws or s == "throws"
             k += 1
             continue
         return None
     return None
+
+
+def _cpp_operator(toks: Tokens, i: int):
+    """When the '(' at i opens the parameters of an operator function
+    (operator==, operator[], operator(), operator new, operator bool),
+    return the index of 'operator' and the name, else None."""
+    t = toks.t
+    k = i - 1
+    while k >= 0 and i - k <= 12 and t(k) != "operator":
+        if t(k) in (";", "{", "}"):
+            return None
+        k -= 1
+    if t(k) != "operator" or not toks.is_id(k):
+        return None
+    parts = [t(x) for x in range(k + 1, i)]
+    ids = [x for x in range(k + 1, i) if toks.is_id(x)]
+    if not parts:
+        return None
+    if not ids:
+        if len(parts) > 3:
+            return None
+        name = "operator" + "".join(parts)
+    elif parts[0] in ("new", "delete") and all(p in ("[", "]") for p in parts[1:]):
+        name = "operator " + "".join(parts)
+    elif parts[:2] == ['"', '"']:
+        name = 'operator""' + "".join(parts[2:])
+    elif all(toks.is_id(x) or t(x) in ("::", "*", "&", "<", ">", ",")
+             for x in range(k + 1, i)):
+        name = "operator "
+        for x in range(k + 1, i):
+            name += (" " if toks.is_id(x) and toks.is_id(x - 1) and x > k + 1 else "") + t(x)
+    else:
+        return None
+    if t(k - 1) == "::" and toks.is_id(k - 2):
+        name = t(k - 2) + "::" + name
+    return k, name
+
+
+def _objc_methods(toks: Tokens):
+    """Objective-C method definitions: '- (T)sel:(T)x {' at the top level."""
+    t = toks.t
+    for k in range(toks.n):
+        if t(k) not in ("-", "+") or toks.parent[k] != -1 or t(k + 1) != "(" or k + 1 not in toks.match:
+            continue
+        if k > 0 and toks.line(k - 1) == toks.line(k):
+            continue
+        j = toks.match[k + 1] + 1
+        parts, first = [], None
+        while j < toks.n and t(j) not in ("{", ";", "}", "@"):
+            if t(j) == "(" and j in toks.match:
+                j = toks.match[j] + 1
+                continue
+            if toks.is_id(j):
+                first = first or t(j)
+                if t(j + 1) == ":":
+                    parts.append(t(j))
+                    j += 2
+                    continue
+            j += 1
+        if t(j) == "{" and first:
+            yield (":".join(parts) + ":") if parts else first, k, j
+
+
+def _cpp_class_body(toks: Tokens, b: int) -> bool:
+    """Does the '{' at b open a struct, class or union body?"""
+    t = toks.t
+    k = b - 1
+    while k >= 0 and b - k < 60:
+        s = t(k)
+        if s in ("struct", "class", "union"):
+            return True
+        if s in (";", "{", "}", ")", "=", "(") and not (s == ")" and t(toks.match.get(k, 0) - 1) == "alignas"):
+            return False
+        if s == ">" and k in toks.match:
+            k = toks.match[k] - 1
+            continue
+        k -= 1
+    return False
 
 
 def brace_functions(raw: str, masked: str, lang: str):
@@ -1593,8 +1766,14 @@ def brace_functions(raw: str, masked: str, lang: str):
                     continue
                 name = t(k)
                 body = _brace_body_after(toks, k + 2, lang, k)
-                if body is None or t(body - 1) == "=":
-                    continue
+                if body is None or t(body - 1) == "=" or any(
+                        toks.line(x + 1) > toks.line(x) and toks.inner[x + 1] == toks.inner[k]
+                        for x in range(k, body)):
+                    continue           # a stored property; the brace belongs to the next statement
+                close = toks.match.get(body, body)
+                if t(body + 1) in ("willSet", "didSet") or all(
+                        t(x) in SWIFT_ACCESSORS for x in range(body + 1, close)):
+                    continue           # observers of a stored property, or { get set } in a protocol
                 _emit(out, seen, toks, raw, name, _brace_decl_start(toks, i, False), body)
                 continue
             if s in ("init", "deinit", "subscript", "constructor"):
@@ -1634,21 +1813,70 @@ def brace_functions(raw: str, masked: str, lang: str):
                 continue
             _emit(out, seen, toks, raw, name, _brace_decl_start(toks, i, False), body)
     else:
+        control = BRACE_CONTROL[lang]
+        spans = {}
         for i in range(toks.n):
             if t(i) != "(" or i not in toks.match:
                 continue
             j = i - 1
-            if not toks.is_id(j) or t(j) in BRACE_CONTROL or t(j - 1) in BRACE_NOT_BEFORE_NAME:
+            op = _cpp_operator(toks, i) if lang == "c-cpp" else None
+            params_end = toks.match[i]
+            if op is not None:
+                j, name = op
+            else:
+                if t(j) == ">":                           # Max<T>(T a, T b), twice<int>(int x)
+                    o = toks.angle_start(j)
+                    j = o - 1 if o is not None else j
+                wrapped = None
+                if lang == "c-cpp" and t(j) == ")" and j in toks.match:
+                    o = toks.match[j]                     # NOINLINE(name)(args)
+                    if j - o == 2 and toks.is_id(o + 1) and toks.is_id(o - 1) and CPP_MACRO.fullmatch(t(o - 1)):
+                        j, wrapped = o - 1, t(o + 1)
+                if not toks.is_id(j) or t(j) in control:
+                    continue
+                name = wrapped or t(j)
+                if t(j - 1) == "~":
+                    name = "~" + name
+                if t(j - 1) == "::" and toks.is_id(j - 2):
+                    name = t(j - 2) + "::" + name
+                c = params_end
+                if lang == "c-cpp" and t(j - 1) == "*" and t(j - 2) == "(" and t(c + 1) == ")" \
+                        and toks.match.get(c + 1) == j - 2 and t(c + 2) == "(" and c + 2 in toks.match:
+                    j, params_end = j - 2, toks.match[c + 2]      # void (*name(args))(int) {
+            if t(j - 1) in BRACE_NOT_BEFORE_NAME:
                 continue
-            body = _brace_tail_to_body(toks, toks.match[i] + 1, lang)
+            body = _brace_tail_to_body(toks, params_end + 1, lang)
             if body is None:
                 continue
-            name = t(j)
-            if t(j - 1) == "~":
-                name = "~" + name
-            if t(j - 1) == "::" and toks.is_id(j - 2):
-                name = t(j - 2) + "::" + name
-            _emit(out, seen, toks, raw, name, _brace_decl_start(toks, j, True), body)
+            close = toks.match.get(body)
+            if lang == "c-cpp" and t(body - 1) == "try" and close is not None:
+                while t(close + 1) == "catch" and t(close + 2) == "(" and close + 2 in toks.match:
+                    h = toks.match[close + 2] + 1             # function-try-block: f() try {} catch () {}
+                    if t(h) != "{" or h not in toks.match:
+                        break
+                    close = toks.match[h]
+            start = _brace_decl_start(toks, j, True)
+            if body not in seen:
+                spans[toks.pos[start]] = (j, body)
+            _emit(out, seen, toks, raw, name, start, body, close)
+        if lang == "c-cpp":
+            for name, k, body in _objc_methods(toks):
+                if body not in seen:
+                    spans[toks.pos[k]] = (k, body)
+                _emit(out, seen, toks, raw, name, k, body)
+            # C and C++ have no nested functions: a candidate inside another
+            # body is a macro like list_for_each(x) { or a call, unless it is a
+            # method of a local class.
+            inside = set()
+            bodies = {o for _, o in spans.values()}
+            for pos, (j, body) in spans.items():
+                b = toks.parent[j]
+                while b >= 0 and not _cpp_class_body(toks, b):
+                    if b in bodies:
+                        inside.add(pos)
+                        break
+                    b = toks.parent[b]
+            out = [o for o in out if o[0] not in inside]
     out.sort()
     for _, name, sl, length, body in out:
         yield name, sl, length, body
