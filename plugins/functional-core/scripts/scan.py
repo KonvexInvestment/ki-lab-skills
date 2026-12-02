@@ -1,0 +1,616 @@
+#!/usr/bin/env python3
+"""functional-core candidate scan for Python and Rust (read only).
+
+Usage:
+  scan.py <repo> [--lang auto|python|rust] [--exclude NAME ...]
+                 [--min-lines N] [--top N] [--examples N] [--dup-min N]
+
+Prints counts and sample locations for the checks K1 to K9. The output lists
+CANDIDATES, not findings: references/checks.md says how to verify each one.
+
+Standard library only. The script never imports or runs project code and does
+not follow symbolic links. Python files are matched line by line, like grep.
+Rust files are matched after comments, string and char literals and
+#[cfg(test)] modules have been blanked out, so hits in comments and tests do
+not count. Line numbers always refer to the original file.
+
+Inside a git repository only files git does not ignore are scanned (tracked
+and untracked); --all-files walks everything.
+
+Exit codes: 0 scan complete (last line "scan complete: K1 to K9"), 1 usage
+error, 2 no Python or Rust files under the root after the excludes.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import fnmatch
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# Directory names that are never scanned: environments, builds, caches, working
+# copies (tmp) and tests (tests are judged separately). Matched as globs
+# against the directory name only, like grep --exclude-dir.
+DEFAULT_EXCLUDES = (
+    "venv*", ".venv*", "env", "node_modules", "__pycache__", "site-packages",
+    ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    "dist", "build", "target", ".git", "tmp", "tests", "test",
+)
+
+LANG_EXT = {"python": ".py", "rust": ".rs"}
+
+# Source files of other languages: named in the header as outside this scan.
+OTHER_EXT = {
+    ".ts": "TypeScript", ".tsx": "TypeScript", ".js": "JavaScript",
+    ".jsx": "JavaScript", ".mjs": "JavaScript", ".go": "Go", ".java": "Java",
+    ".kt": "Kotlin", ".swift": "Swift", ".c": "C", ".h": "C/C++",
+    ".cpp": "C++", ".hpp": "C++", ".cs": "C#", ".rb": "Ruby", ".php": "PHP",
+    ".scala": "Scala",
+}
+
+# (label, regex, examples shown). Python patterns run on raw lines.
+PYTHON_CHECKS = {
+    "K1": [
+        ("open(", r"\bopen\(", 8),
+        ("json.load", r"json\.load", 8),
+        ("sqlite3.connect", r"sqlite3\.connect", 8),
+        ("requests / urllib", r"(requests\.(get|post|put)|urllib\.request)", 8),
+        ("pandas read_*", r"pd\.read_[a-z]+\(", 8),
+    ],
+    "K2": [
+        ("bare except", r"^\s*except\s*:", 8),
+        ("except Exception", r"except\s+(Exception|BaseException)\b", 8),
+        ("except ...: pass", r"except[^:]*:\s*pass\s*$", 8),
+        # "except ...: + pass (next line)" is computed separately.
+        ("raise RuntimeError", r"raise\s+RuntimeError", 8),
+    ],
+    "K3": [
+        ("Decimal", r"\bDecimal\b", 3),
+        ("float()", r"\bfloat\(", 5),
+        ("round(x, n)", r"\bround\([^)]+,\s*[0-9]+\)", 5),
+    ],
+    "K4": [
+        ("print() (outside __main__ and CLIs?)", r"^\s*print\(", 8),
+    ],
+    "K6": [
+        ("datetime.now/today/utcnow", r"(datetime|dt|_dt)\.(now|today|utcnow)\(\)", 8),
+        ("time.time", r"\btime\.time\(\)", 8),
+        ("random", r"\brandom\.", 8),
+        ("uuid4", r"\buuid4\(", 8),
+    ],
+    "K7": [
+        ("global statements", r"^\s*global\s+[a-zA-Z_]", 8),
+        ("threading Lock/RLock", r"threading\.(R?Lock)\(", 8),
+        ("module level dict/list",
+         r"^[a-zA-Z_]+\s*(:\s*[a-zA-Z\[\]\., ]+)?\s*=\s*(\{\}|dict\(\)|\[\]|list\(\))\s*$", 8),
+    ],
+    "K8": [
+        ("frozen dataclasses", r"@dataclass\(frozen=True\)", 3),
+        ("dataclasses (incl. frozen)", r"@dataclass(\(|\s*$)", 3),
+        ("TypedDict total=False", r"TypedDict.*total=False|total=False", 3),
+        ("NamedTuple", r"NamedTuple", 3),
+    ],
+}
+
+PY_EXCEPT_LINE = re.compile(r"^\s*except[^:]*:\s*(#.*)?$")
+PY_PASS_LINE = re.compile(r"^\s*pass\s*(#.*)?$")
+
+# Rust patterns run on masked lines (no comments, literals or test modules).
+RUST_CHECKS = {
+    "K1": [
+        ("file system",
+         r"\bstd::fs::|\bfs::(read|read_to_string|read_dir|write|create_dir(_all)?|"
+         r"remove_file|remove_dir(_all)?|copy|rename|metadata|File)\b|"
+         r"\bFile::(open|create)\b|\bOpenOptions::new\b", 8),
+        ("database", r"\b(rusqlite|sqlx|diesel|postgres|redis|mongodb)::|\bConnection::open\w*\(", 8),
+        ("network", r"\b(reqwest|ureq|hyper|surf|isahc|tungstenite|tokio_tungstenite)::|"
+                    r"\bTcpStream::connect\b|\bUdpSocket::bind\b", 8),
+        ("environment variables", r"\benv::var(_os)?\(", 8),
+        ("processes", r"\bCommand::new\(", 8),
+    ],
+    "K2": [
+        (".unwrap()", r"\.unwrap\(\)", 8),
+        (".expect(", r"\.expect\(", 8),
+        ("panic!/unreachable!/todo!/unimplemented!", r"\b(panic|unreachable|todo|unimplemented)!", 8),
+        ("let _ = (discarded value)", r"\blet\s+_\s*=", 8),
+        (".ok(); (discarded Result)", r"\.ok\(\)\s*;", 8),
+        ("Err(_) => {} or ()", r"\bErr\(\s*_\s*\)\s*=>\s*(\{\s*\}|\(\))", 8),
+        (".unwrap_or_default()", r"\.unwrap_or_default\(\)", 8),
+    ],
+    "K3": [
+        ("Decimal types", r"\b(rust_decimal|Decimal|BigDecimal)\b", 3),
+        ("f64 / f32", r"\bf(64|32)\b", 5),
+        (".round()", r"\.round\(\)", 5),
+    ],
+    "K4": [
+        ("print!/println!", r"\bprintln?!", 8),
+        ("eprint!/eprintln!", r"\beprintln?!", 8),
+        ("dbg!", r"\bdbg!", 8),
+    ],
+    "K6": [
+        ("clock reads", r"\b(SystemTime|Instant|Utc|Local|OffsetDateTime)::now(_utc|_local)?\(", 8),
+        ("randomness", r"\b(rand|fastrand|getrandom)::|\bthread_rng\(", 8),
+        ("HashMap/HashSet (iteration order differs per run)", r"\bHash(Map|Set)\b", 5),
+    ],
+    "K7": [
+        ("static mut", r"\bstatic\s+mut\b", 8),
+        ("lazy and once statics", r"\blazy_static!|\b(OnceLock|LazyLock|OnceCell|Lazy)\b", 8),
+        ("Mutex/RwLock", r"\b(Mutex|RwLock)\b", 8),
+        ("RefCell/Cell", r"\b(RefCell|Cell)\b", 8),
+        ("unsafe", r"\bunsafe\b", 8),
+    ],
+    "K8": [
+        ("serde_json::Value/Map, json!", r"\bserde_json::(Value|Map)\b|\bjson!\(", 3),
+        ("HashMap<String, ...> as record", r"\bHashMap<\s*String\s*,", 3),
+    ],
+}
+
+SECTION_TITLES = [
+    ("K1", "I/O calls (candidate in calculation code, fine in shell modules)"),
+    ("K2", "Error handling"),
+    ("K3", "Number types (only relevant where money flows)"),
+    ("K4", "Result as side effect"),
+    ("K5", "God functions (longest functions)"),
+    ("K6", "Nondeterminism"),
+    ("K7", "Shared mutable state"),
+    ("K8", "Data modelling"),
+    ("K9", "Duplicated logic (identical function bodies)"),
+]
+
+
+# ---------------------------------------------------------------- file walk
+
+def excluded(name: str, globs: tuple) -> bool:
+    return any(fnmatch.fnmatchcase(name, g) for g in globs)
+
+
+def walk(root: Path, globs: tuple):
+    """Yield (path, ext) for every regular file, pruning excluded directories.
+
+    Symbolic links (to files or directories) are skipped, like grep -r.
+    """
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if not excluded(d, globs) and not os.path.islink(os.path.join(dirpath, d))
+        )
+        for name in sorted(filenames):
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full):
+                continue
+            yield Path(full), os.path.splitext(name)[1]
+
+
+def git_files(root: Path, globs: tuple):
+    """Files git does not ignore (tracked plus untracked), or None without git.
+
+    Excluded directory names apply to every path component, symbolic links and
+    files missing from the working tree are skipped.
+    """
+    try:
+        r = subprocess.run(
+            ["git", "-c", "core.fsmonitor=false", "ls-files", "-z",
+             "--cached", "--others", "--exclude-standard"],
+            cwd=root, capture_output=True, timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    out = []
+    seen = set()
+    for rel in r.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not rel or rel in seen:
+            continue
+        seen.add(rel)
+        parts = rel.split("/")
+        if any(excluded(p, globs) for p in parts[:-1]):
+            continue
+        full = root.joinpath(*parts)
+        if any(os.path.islink(root.joinpath(*parts[:k])) for k in range(1, len(parts) + 1)):
+            continue
+        if not full.is_file():
+            continue
+        out.append((full, os.path.splitext(parts[-1])[1]))
+    out.sort(key=lambda e: e[0].relative_to(root).as_posix())
+    return out
+
+
+def read_text(path: Path) -> str:
+    return path.read_bytes().decode("utf-8", errors="replace")
+
+
+def split_lines(text: str) -> list:
+    """Split like grep: only on \\n, no empty last line after a final newline."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+# ------------------------------------------------------------- Rust masking
+
+RAW_STR = re.compile(r'(?:b|c)?r(#*)"')
+CFG_TEST_MOD = re.compile(
+    r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*"
+    r"(?:#\s*\[[^\]]*\]\s*)*"
+    r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*\{"
+)
+FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
+RUST_USE = re.compile(r"^\s*(pub(\s*\([^)]*\))?\s+)?use\s")
+
+
+def _blank(out: list, start: int, end: int) -> None:
+    for k in range(start, min(end, len(out))):
+        if out[k] != "\n":
+            out[k] = " "
+
+
+def mask_rust(src: str) -> str:
+    """Blank comments and the contents of string and char literals.
+
+    Keeps every newline and the length of the text, so offsets and line
+    numbers stay valid. Lifetimes and labels ('a) are left alone.
+    """
+    out = list(src)
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if c == "/" and src.startswith("//", i):
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            _blank(out, i, j)
+            i = j
+            continue
+        if c == "/" and src.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if src.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif src.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            _blank(out, i, j)
+            i = j
+            continue
+        if c in "bcr" and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+            m = RAW_STR.match(src, i)
+            if m:
+                close = '"' + m.group(1)
+                j = src.find(close, m.end())
+                j = n if j < 0 else j
+                _blank(out, m.end(), j)
+                i = j + len(close)
+                continue
+        if c == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            _blank(out, i + 1, j)
+            i = j + 1
+            continue
+        if c == "'":
+            if i + 1 < n and src[i + 1] == "\\":
+                j = src.find("'", i + 3)
+                j = n if j < 0 else j
+                _blank(out, i + 1, j)
+                i = j + 1
+                continue
+            if i + 2 < n and src[i + 2] == "'" and src[i + 1] != "\n":
+                _blank(out, i + 1, i + 2)
+                i += 3
+                continue
+        i += 1
+    return "".join(out)
+
+
+def match_brace(masked: str, open_idx: int) -> int:
+    """Index of the '}' that closes the '{' at open_idx (or len-1)."""
+    depth = 0
+    for k in range(open_idx, len(masked)):
+        ch = masked[k]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return k
+    return len(masked) - 1
+
+
+def strip_test_modules(masked: str) -> str:
+    out = list(masked)
+    covered_until = -1
+    for m in CFG_TEST_MOD.finditer(masked):
+        if m.start() <= covered_until:
+            continue
+        end = match_brace(masked, m.end() - 1)
+        _blank(out, m.start(), end + 1)
+        covered_until = end
+    return "".join(out)
+
+
+def rust_functions(raw: str, masked: str):
+    """Yield (name, start_line, length, body_text) for every fn with a body."""
+    line_starts = [0]
+    for k, ch in enumerate(masked):
+        if ch == "\n":
+            line_starts.append(k + 1)
+
+    def line_of(idx: int) -> int:
+        lo, hi = 0, len(line_starts) - 1
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if line_starts[mid] <= idx:
+                lo = mid
+            else:
+                hi = mid - 1
+        return lo + 1
+
+    for m in FN_RE.finditer(masked):
+        depth = 0
+        body = None
+        for k in range(m.end(), len(masked)):
+            ch = masked[k]
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            elif depth == 0 and ch == ";":
+                break
+            elif depth == 0 and ch == "{":
+                body = k
+                break
+        if body is None:
+            continue
+        end = match_brace(masked, body)
+        start_line = line_of(m.start())
+        end_line = line_of(end)
+        yield m.group(1), start_line, end_line - start_line + 1, raw[body + 1:end]
+
+
+# --------------------------------------------------------- Python functions
+
+def python_functions(tree, lines: list):
+    """Yield (name, start_line, length, body_text), like the AST walk."""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            end = getattr(node, "end_lineno", node.lineno)
+            first = node.body[0].lineno if node.body else end
+            body = "\n".join(lines[first - 1:end])
+            yield node.name, node.lineno, end - node.lineno + 1, body
+
+
+def body_key(body: str, minimum: int):
+    norm = [ln.strip() for ln in body.split("\n")]
+    norm = [ln for ln in norm if ln]
+    if len(norm) < minimum:
+        return None, len(norm)
+    digest = hashlib.sha256("\n".join(norm).encode("utf-8")).hexdigest()
+    return digest, len(norm)
+
+
+# ------------------------------------------------------------------ scanning
+
+class LangResult:
+    def __init__(self, lang: str):
+        self.lang = lang
+        self.files = 0
+        self.hits = {}          # label -> list of "path:line: code"
+        self.functions = []     # (length, loc, name)
+        self.bodies = {}        # digest -> list of (norm_len, loc, name, rel)
+        self.skipped = []       # unparsable files
+
+    def add(self, label: str, entry: str) -> None:
+        self.hits.setdefault(label, []).append(entry)
+
+
+def scan_python(path: Path, rel: str, res: LangResult, args) -> None:
+    text = read_text(path)
+    lines = split_lines(text)
+    for key, checks in PYTHON_CHECKS.items():
+        for label, pattern, _ in checks:
+            rx = _compiled(pattern)
+            for no, line in enumerate(lines, 1):
+                if rx.search(line):
+                    res.add(label, f"{rel}:{no}: {line.strip()}")
+    label = "except ...: + pass (next line)"
+    res.hits.setdefault(label, [])
+    for no in range(len(lines) - 1):
+        if PY_EXCEPT_LINE.search(lines[no]) and PY_PASS_LINE.search(lines[no + 1]):
+            res.add(label, f"{rel}:{no + 2}: {lines[no + 1].strip()}")
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        lineno = getattr(exc, "lineno", None)
+        msg = getattr(exc, "msg", None) or type(exc).__name__
+        res.skipped.append(f"{rel}: {msg}" + (f" (line {lineno})" if lineno else ""))
+        return
+    for name, start, length, body in python_functions(tree, text.split("\n")):
+        loc = f"{rel}:{start}"
+        if length >= args.min_lines:
+            res.functions.append((length, loc, name))
+        digest, norm_len = body_key(body, args.dup_min)
+        if digest:
+            res.bodies.setdefault(digest, []).append((norm_len, loc, name, rel))
+
+
+def scan_rust(path: Path, rel: str, res: LangResult, args) -> None:
+    raw = read_text(path)
+    masked = strip_test_modules(mask_rust(raw))
+    raw_lines = split_lines(raw)
+    masked_lines = split_lines(masked)
+    for key, checks in RUST_CHECKS.items():
+        for label, pattern, _ in checks:
+            rx = _compiled(pattern)
+            for no, line in enumerate(masked_lines, 1):
+                if RUST_USE.match(line):
+                    continue
+                if rx.search(line):
+                    shown = raw_lines[no - 1].strip() if no <= len(raw_lines) else ""
+                    res.add(label, f"{rel}:{no}: {shown}")
+    for name, start, length, body in rust_functions(raw, masked):
+        loc = f"{rel}:{start}"
+        if length >= args.min_lines:
+            res.functions.append((length, loc, name))
+        digest, norm_len = body_key(body, args.dup_min)
+        if digest:
+            res.bodies.setdefault(digest, []).append((norm_len, loc, name, rel))
+
+
+_RX_CACHE = {}
+
+
+def _compiled(pattern: str):
+    rx = _RX_CACHE.get(pattern)
+    if rx is None:
+        rx = _RX_CACHE[pattern] = re.compile(pattern)
+    return rx
+
+
+# ------------------------------------------------------------------- output
+
+def print_hits(res: LangResult, label: str, default_max: int, override) -> None:
+    hits = res.hits.get(label, [])
+    shown = override if override is not None else default_max
+    print(f"{label}: {len(hits)} hits")
+    for entry in hits[:shown]:
+        print(f"    {entry}")
+    if len(hits) > shown:
+        print(f"    ... {len(hits) - shown} more")
+
+
+def print_section(key: str, results: list, args) -> None:
+    for res in results:
+        print(f"[{res.lang}]")
+        if key == "K5":
+            rows = sorted(res.functions, reverse=True)
+            if not rows:
+                print(f"No function with {args.min_lines} lines or more.")
+            else:
+                print(f"Functions with {args.min_lines} lines or more (top {args.top}):")
+                for length, loc, name in rows[:args.top]:
+                    print(f"  {length:>6}  {loc}  {name}")
+                if len(rows) > args.top:
+                    print(f"  ... {len(rows) - args.top} more with {args.min_lines} lines or more")
+            if res.skipped:
+                print(f"Skipped, could not be parsed: {len(res.skipped)} file(s)")
+                for entry in res.skipped[:10]:
+                    print(f"  {entry}")
+            continue
+        if key == "K9":
+            groups = [g for g in res.bodies.values() if len(g) > 1]
+            groups.sort(key=lambda g: (-g[0][0], -len(g), g[0][1]))
+            print(f"Groups of identical function bodies with {args.dup_min} lines or more: {len(groups)}")
+            for g in groups[:args.top]:
+                names = {e[3].rpartition("/")[2] for e in g}
+                dirs = {e[3].rpartition("/")[0] for e in g}
+                hint = ""
+                if len(names) == 1 and len(dirs) > 1:
+                    hint = "  (same file name in different folders: probably a copy, consider --exclude)"
+                print(f"  {g[0][0]} lines, {len(g)} places{hint}")
+                for norm_len, loc, name, _ in sorted(g, key=lambda e: e[1]):
+                    print(f"      {loc}  {name}")
+            if len(groups) > args.top:
+                print(f"  ... {len(groups) - args.top} more groups")
+            continue
+        checks = PYTHON_CHECKS if res.lang == "python" else RUST_CHECKS
+        for label, _, default_max in checks.get(key, []):
+            print_hits(res, label, default_max, args.examples)
+            if res.lang == "python" and label == "except ...: pass":
+                print_hits(res, "except ...: + pass (next line)", 8, args.examples)
+
+
+def git_state(root: Path) -> str:
+    def run(*cmd):
+        try:
+            r = subprocess.run(
+                ["git", "-c", "core.fsmonitor=false", *cmd], cwd=root,
+                capture_output=True, text=True, timeout=20,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout if r.returncode == 0 else None
+
+    head = run("rev-parse", "--short", "HEAD")
+    if head is None:
+        return "not a git repository or no commit"
+    status = run("status", "--porcelain", "--untracked-files=no")
+    changed = len([ln for ln in (status or "").splitlines() if ln.strip()])
+    note = f", {changed} tracked file(s) changed, counts include them" if changed else ", clean"
+    return head.strip() + note
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="functional-core candidate scan (read only)")
+    ap.add_argument("root", type=Path)
+    ap.add_argument("--lang", choices=["auto", "python", "rust"], default="auto")
+    ap.add_argument("--exclude", action="append", default=[], metavar="NAME",
+                    help="extra directory name or glob to skip (repeatable)")
+    ap.add_argument("--min-lines", type=int, default=100,
+                    help="K5: minimum function length in lines (default 100)")
+    ap.add_argument("--top", type=int, default=25, help="K5 and K9: entries shown (default 25)")
+    ap.add_argument("--examples", type=int, default=None,
+                    help="examples shown per pattern (default 3 to 8 depending on the check)")
+    ap.add_argument("--dup-min", type=int, default=5,
+                    help="K9: minimum non empty body lines (default 5)")
+    ap.add_argument("--all-files", action="store_true",
+                    help="walk every file, including files git ignores "
+                         "(default inside a git repository: only files git does not ignore)")
+    args = ap.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+    root = args.root
+    if not root.is_dir():
+        print(f"Not a directory: {root}", file=sys.stderr)
+        return 1
+
+    globs = DEFAULT_EXCLUDES + tuple(args.exclude)
+    wanted = ["python", "rust"] if args.lang == "auto" else [args.lang]
+    results = {lang: LangResult(lang) for lang in wanted}
+    others = {}
+    files = None if args.all_files else git_files(root, globs)
+    source = "files git does not ignore" if files is not None else "all files"
+    if files is None:
+        files = walk(root, globs)
+    for path, ext in files:
+        rel = path.relative_to(root).as_posix()
+        lang = next((l for l in wanted if LANG_EXT[l] == ext), None)
+        if lang == "python":
+            results[lang].files += 1
+            scan_python(path, rel, results[lang], args)
+        elif lang == "rust":
+            results[lang].files += 1
+            scan_rust(path, rel, results[lang], args)
+        elif ext in OTHER_EXT or ext in LANG_EXT.values():
+            name = OTHER_EXT.get(ext) or next(l for l, e in LANG_EXT.items() if e == ext).capitalize()
+            others[name] = others.get(name, 0) + 1
+
+    active = [r for r in results.values() if r.files]
+    if not active:
+        print(f"No {' or '.join(wanted)} files under {root} after the excludes.", file=sys.stderr)
+        return 2
+
+    print(f"functional-core scan: {root}")
+    print(f"Commit: {git_state(root)}")
+    print(f"Files: {source}")
+    print("Languages: " + ", ".join(f"{r.lang} ({r.files} files)" for r in active))
+    if others:
+        print("Not scanned: " + ", ".join(f"{k} ({v} files)" for k, v in sorted(others.items())))
+    print("Extra excludes: " + (", ".join(args.exclude) if args.exclude else "none"))
+    for key, title in SECTION_TITLES:
+        print(f"\n== {key}: {title} ==")
+        print_section(key, active, args)
+    print("\nscan complete: K1 to K9")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

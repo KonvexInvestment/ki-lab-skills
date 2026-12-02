@@ -6,6 +6,7 @@ Plugins für [Claude Code](https://claude.com/claude-code) aus dem [Konvex KI-La
 |---|---|
 | `gemini` | Gemini als zweites Code-Review vor dem Merge, nur lesend |
 | `deep-plan` | Tiefer Plan für schwere Aufgaben, vor dem Bau von Codex oder Gemini geprüft |
+| `functional-core` | Audit und Umbau von Python- und Rust-Code zu einem reinen Rechenkern, Schritt für Schritt getestet |
 
 ## Gemini-Review
 
@@ -254,8 +255,103 @@ Danach in Claude Code `/reload-plugins`. Deinstallation:
 
 Pläne und Prüfprotokolle bleiben im Projekt liegen.
 
+## Functional Core
+
+Das Plugin prüft Python- und Rust-Code darauf, wie sauber Rechenlogik von Dateien, Datenbank, Netz und Uhrzeit getrennt ist, und baut auf Wunsch in kleinen, getesteten Schritten um. Ziel ist ein reiner Rechenkern, der bei gleicher Eingabe immer dasselbe Ergebnis liefert und sich ohne Dateien oder Datenbank testen lässt, umgeben von einer dünnen Schale für alles, was mit der Außenwelt spricht. Die Prinzipien stammen aus dem Buch „Functional Programming in Scala“ von Paul Chiusano und Rúnar Bjarnason, übertragen auf das, was sich in Python und Rust auszahlt.
+
+### Ablauf
+
+1. **Orientieren.** Claude liest die Anweisungen des Projekts und, falls vorhanden, das Projektprofil. Dann ordnet Claude das Repo ein: eine Berechnung, die einmal durchläuft (etwa ein Steuerreport oder ein Backtest), oder ein Programm, das dauerhaft und parallel läuft (etwa ein Worker mit Live-Daten).
+2. **Scannen.** Ein Skript zählt Kandidaten für neun Prüfungen und nennt Beispielstellen mit Datei und Zeile. Es liest nur, führt keinen Projektcode aus und folgt keinen Verknüpfungen. In Rust zählen Kommentare, Texte in Anführungszeichen und Testmodule nicht mit.
+3. **Prüfen und gewichten.** Claude prüft die Kandidaten am Code und ordnet sie danach, was Korrektheit und Testbarkeit am stärksten gefährdet. Stil ohne konkretes Risiko ist kein Befund.
+4. **Bericht.** Jeder Befund nennt Datei und Zeile, das verletzte Prinzip, ein konkretes Fehlerszenario und das passende Rezept. Am Ende stehen die drei besten ersten Schritte.
+5. **Umbau nur auf Wunsch.** Zuerst hält ein Golden Master das heutige Verhalten fest. Dann folgt ein Rezept nach dem anderen, jedes mit eigener Prüfung. Ein Neuschreiben im großen Wurf gibt es nicht.
+
+### Die neun Prüfungen
+
+| | Prüfung | Python (Beispiele) | Rust (Beispiele) |
+|---|---|---|---|
+| K1 | Dateien, Datenbank oder Netz mitten in einer Berechnung | `open(`, `sqlite3.connect`, `requests.get` | `std::fs`, `rusqlite`, `reqwest` |
+| K2 | Fehler verschluckt oder als Kontrollfluss | `except: pass`, `except Exception` | `.unwrap()`, `let _ =`, `panic!` |
+| K3 | Geldbeträge als Gleitkommazahl | `float(`, `round(x, 2)` | `f64`, `.round()` |
+| K4 | Ergebnis nur als Ausgabe statt als Rückgabewert | `print(` | `println!` |
+| K5 | Überlange Funktionen | ab 100 Zeilen | ab 100 Zeilen |
+| K6 | Uhrzeit, Zufall oder Reihenfolge im Ergebnis | `datetime.now()`, `random.` | `Utc::now()`, `rand::`, `HashMap` |
+| K7 | Geteilter veränderlicher Zustand | `global`, Modul-Dicts, Locks | `static mut`, `Mutex`, `RefCell` |
+| K8 | Offene Strukturen statt Werttypen | rohe Dicts, `TypedDict(total=False)` | `serde_json::Value`, `HashMap<String, …>` |
+| K9 | Doppelte Logik | gleiche Funktionsrümpfe | gleiche Funktionsrümpfe |
+
+Ein Treffer ist ein Kandidat, kein Befund: Ein `open(` im Lademodul ist richtig, dasselbe mitten in einer Steuerberechnung nicht. Gleiche Funktionen unter demselben Dateinamen in verschiedenen Ordnern meldet der Scan als wahrscheinliche Kopie des Codes, die aus der Zählung heraus sollte.
+
+### Rezepte
+
+| | Rezept |
+|---|---|
+| R0 | Golden Master: heutiges Ergebnis festhalten, bevor sich etwas ändert |
+| R1 | Reinen Kern aus einer großen Funktion herauslösen |
+| R2 | Lesen aus Datei oder Datenbank einen Aufrufer nach oben ziehen |
+| R3 | Gleitkomma zu exakten Dezimalzahlen, Rechenweg für Rechenweg |
+| R4 | Ergebnistyp statt verschluckter Fehler |
+| R5 | Doppelte Blöcke zu einer Funktion mit Parametern |
+| R6 | Uhrzeit, Zufall und Reihenfolge aus dem Ergebnis ziehen |
+| R7 | Property-Tests auf den reinen Kern (`hypothesis`, `proptest`) |
+
+### Projektprofil
+
+Nach dem ersten Audit bietet Claude an, ein Profil unter `.claude/functional-core-profile.md` anzulegen: Art des Repos, Interpreter, Ausschlüsse, Gewichtung der Prüfungen und Regeln, die jeder Umbau einhalten muss. Spätere Audits lesen es zuerst. Zahlen stehen nie im Profil, sie werden bei jedem Audit frisch gemessen. Die eigenen Anweisungen des Projekts (`CLAUDE.md`, `AGENTS.md`) gehen dem Profil vor.
+
+### Voraussetzungen
+
+- Claude Code
+- Python 3.8 oder neuer für das Scan-Skript, auch bei reinen Rust-Repos. Es braucht nur die Standardbibliothek.
+- Git empfohlen: In einem Git-Repo prüft der Scan nur Dateien, die Git nicht ignoriert.
+
+Läuft unter macOS, Windows und Linux.
+
+### Installation
+
+In Claude Code nacheinander eingeben, jeden Befehl einzeln. Der erste entfällt, wenn der Marketplace schon eingetragen ist:
+
+```
+/plugin marketplace add KonvexInvestment/ki-lab-skills
+/plugin install functional-core@ki-lab-skills
+```
+
+Danach die Plugins neu laden (oder Claude Code neu starten):
+
+```
+/reload-plugins
+```
+
+Eine Einrichtung braucht functional-core nicht.
+
+### Nutzung
+
+`/functional-core:functional-core` startet ein Audit des aktuellen Repos. Es genügt auch eine Bitte wie „Wo ist mein Code schwer testbar?“ oder „Mach ein Functional-Core-Audit von src/“. Der Umbau beginnt erst auf ausdrücklichen Wunsch, etwa „Setz Rezept R1 für die Funktion compute um“.
+
+### Daten
+
+Das Plugin läuft vollständig lokal und schickt nichts an weitere Dienste. Code geht nur an Claude, wie bei jeder Arbeit in Claude Code.
+
+### Aktualisieren und Deinstallation
+
+Eine neue Fassung kommt im Terminal mit:
+
+```bash
+claude plugin marketplace update ki-lab-skills
+claude plugin update functional-core@ki-lab-skills
+```
+
+Danach in Claude Code `/reload-plugins`. Deinstallation:
+
+```
+/plugin uninstall functional-core@ki-lab-skills
+```
+
+Projektprofile bleiben im Projekt liegen.
+
 ## Lizenz
 
-Apache License 2.0, siehe [LICENSE](LICENSE). Teile des Gemini-Plugins sind Bearbeitungen aus [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc); die Einzelheiten stehen in [NOTICE](NOTICE). Der Rahmen am Anfang von deep-plan folgt einem Prompt, der Felix Rieseberg (Anthropic) zugeschrieben wird.
+Apache License 2.0, siehe [LICENSE](LICENSE). Teile des Gemini-Plugins sind Bearbeitungen aus [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc); die Einzelheiten stehen in [NOTICE](NOTICE). Der Rahmen am Anfang von deep-plan folgt einem Prompt, der Felix Rieseberg (Anthropic) zugeschrieben wird. Die Prüfungen von functional-core folgen den Prinzipien aus „Functional Programming in Scala“ von Paul Chiusano und Rúnar Bjarnason; aus dem Buch ist kein Text übernommen.
 
 Dieses Projekt ist ein Angebot der Heitjan Finance GmbH (Konvex Investment) und kein Produkt von Anthropic, Google oder OpenAI.

@@ -1,0 +1,12 @@
+{
+  "name": "functional-core",
+  "version": "1.0.0",
+  "description": "Audit und Umbau von Python- und Rust-Code zu einem reinen Rechenkern mit dünner Schale für Dateien, Datenbank, Netz und Uhrzeit: neun Prüfungen, Bericht nach Risiko, Umbau nur auf Wunsch in kleinen, getesteten Schritten.",
+  "author": {
+    "name": "Konvex Investment",
+    "url": "https://konvexinvestment.de/ki-lab/"
+  },
+  "homepage": "https://github.com/KonvexInvestment/ki-lab-skills",
+  "repository": "https://github.com/KonvexInvestment/ki-lab-skills",
+  "license": "Apache-2.0"
+}

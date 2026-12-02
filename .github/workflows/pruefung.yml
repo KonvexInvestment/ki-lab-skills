@@ -28,6 +28,10 @@ jobs:
         with:
           deno-version: v2.x
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
       - name: venv für den macOS-Rechenweg
         if: runner.os == 'macOS'
         shell: bash
