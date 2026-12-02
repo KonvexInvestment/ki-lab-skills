@@ -18,36 +18,41 @@ Speak to the user in their language. The user's own instructions (CLAUDE.md, AGE
 
 1. Read the project's instructions (`CLAUDE.md`, `AGENTS.md`, contributing notes): interpreter, test commands, protected directories, git rules. They are the truth about the current architecture and win over everything here.
 2. Look for a **project profile** at `.claude/functional-core-profile.md`, or wherever the project instructions point to one. It sets weighting, extra excludes, interpreter, scope and structural hypotheses ([profile format](references/profile.md)). When the profile and the project instructions disagree, the instructions win; suggest updating the profile.
-3. Without a profile, classify each subsystem:
-   - **Type A, batch calculation, correctness critical** (reports, tax, pricing, backtests: input in, result out, run ends). Priorities: determinism, exact number types, result as a value, decomposition, golden master testability.
+3. Without a profile, classify each subsystem by the priorities it needs, not by how the program runs:
+   - **Type A, calculation, correctness critical** (reports, tax, pricing, backtests, and pure libraries inside a larger program: values in, result out). Priorities: determinism, exact number types, result as a value, decomposition, golden master testability.
    - **Type B, long running, concurrent** (workers, threads, async tasks, servers, live data, GUIs). Priorities: effect boundaries, shared mutable state, explicit lifecycle and state transitions, visible errors.
-   - Mixed repositories: classify per subsystem.
+   - Mixed repositories: classify per subsystem. A pure calculation library inside a long running GUI is Type A; the GUI around it is Type B.
 4. **Measure fresh every time.** Never carry counts, sizes or line numbers over from an earlier audit or from the profile. Measure at the current commit and name it in the report.
 
-Done when you know the interpreter, the test command, the repo type per subsystem and the extra excludes.
+Done when you know the test command, the repo type per subsystem, the extra excludes and, for Python projects, the interpreter.
 
 ## 2. Scan
 
-Run the scan with the project's Python interpreter when it has one, otherwise `python3` (on Windows `python` or `py -3`). The script needs Python 3.8 or newer and the standard library only; it never imports or runs project code, so it also scans Rust repositories.
+The script needs Python 3.8 or newer and the standard library only, so it also scans Rust repositories. For Python projects prefer the project's own interpreter, so newer syntax parses; otherwise `python3` (on Windows `python` or `py -3`). Always start it with `-I -S`: then no site customization of that environment runs either, and the scan executes no project code at all. Git runs without optional locks, so the scan never writes to the repository.
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scan.py" "<repo-path>" [--exclude NAME ...] [--lang python|rust]
+python3 -I -S "${CLAUDE_PLUGIN_ROOT}/scripts/scan.py" "<repo-path>" [--exclude NAME ...] [--lang python|rust]
 ```
 
-- Inside a git repository it scans the files git does not ignore; `--all-files` walks everything. Environments, builds, caches, `tmp/` and test directories are always skipped; Rust `#[cfg(test)]` modules, comments and literals do not count.
-- `--exclude` takes directory names or globs, not paths. Before trusting the numbers, check for copies of the project's own code (release checkouts, vendored upstream copies, snapshots, bundled scripts): they inflate every count. K9 flags identical functions under the same file name in different folders as a probable copy.
-- Other options: `--min-lines` (K5 threshold, default 100), `--top`, `--examples`, `--dup-min` (K9 minimum body lines, default 5).
-- The scan is complete only with exit 0 and the last line `scan complete: K1 to K9`. Exit 2 means no Python or Rust files after the excludes.
+- Inside a git work tree it scans the files git does not ignore, tracked and untracked; `--all-files` walks everything. Environments, builds, caches, `tmp/` and test directories are always skipped. In Rust, comments, literals, `use` statements and `#[cfg(test)]` modules, inline or in their own file, do not count.
+- `--exclude` takes directory names, file names, globs or paths relative to the root. Before trusting the numbers, check for copies of the project's own code (release checkouts, vendored upstream copies, snapshots, bundled scripts): they inflate every count. K9 flags identical functions under the same file name in different folders as a probable copy.
+- The header names the commit (and any changed or untracked files the counts include), the languages not scanned (`none` when there are none) and the declared dependencies from `Cargo.toml` and `requirements*.txt`. Use the dependency line to find I/O libraries the patterns do not know (broker APIs, SDKs, domain clients) and search for them by hand.
+- Entry points (`main.rs`, `src/bin/`, `build.rs`, `__main__.py`, `cli.py`, `app.py`, `manage.py`) are tagged `[entry point]`: I/O and printing belong there.
+- Each pattern shows a few examples and, when there are more hits, a `by file` line. To dismiss a whole category (for example "all `unwrap()` hits are in one CLI"), rerun with `--examples 1000`.
+- Other options: `--min-lines` (K5 threshold, default 100), `--top`, `--dup-min` (K9 minimum body lines, default 5).
+- The scan is complete only with exit 0 and the last line `scan complete: K1 to K9`. Exit 1 is a usage error, exit 2 means no Python or Rust files after the excludes, exit 3 means git could not list the files (report it; `--all-files` walks the folder instead, including ignored files).
 
-The output lists **candidates, not findings**. Before reporting, verify each category with samples in the code against the notes in [the check catalog](references/checks.md). For languages the scan names under "Not scanned", say so in the report instead of skipping them silently.
+The output lists **candidates, not findings**. Before reporting, verify each category with samples in the code against the notes in [the check catalog](references/checks.md). Zero hits for a pattern is not proof of absence: the patterns know common libraries only. For languages the scan names under "Not scanned", say so in the report instead of skipping them silently.
 
 ## 3. Rank
 
 Order by the profile's weighting or the repo type. The yardstick is always: *which finding endangers correctness or testability most?* Never: *what is least functional?* Stylistic purity without a concrete risk is not a finding.
 
+Across subsystems of different types: a defect that loses data or produces wrong results today comes before a risk of future regressions, whatever the type. Between findings of similar weight, the one with the smaller first verified step comes first.
+
 ## 4. Report
 
-Header: repository, commit (`git rev-parse --short HEAD`), files scanned (git or all), languages scanned and not scanned, extra excludes.
+Header: repository, commit, files scanned (git or all), languages scanned and not scanned, extra excludes, and the type per subsystem.
 
 Per finding:
 
@@ -57,10 +62,10 @@ Per finding:
 - What: <one concrete sentence>
 - Principle: <which principle is violated and why that hurts here>
 - Risk: <a concrete failure scenario>
-- Recipe: <link into references/recipes.md>
+- Recipe: <number and title, for example "R4, result type instead of swallowed errors">
 ```
 
-End with the **top 3**: where to start, argued by leverage and by how small the first verified step is.
+End with the **top 3**: where to start, argued by leverage and by how small the first verified step is. Then list **checked and dismissed** candidates in one line each with the reason (for example "`unwrap()`: all in the CLI under `src/bin/`"), so the next audit does not repeat the work.
 
 When the repository has no profile yet, offer to write one from this audit (type, interpreter, excludes, weighting, what to measure next time). Write it only after the user agrees; it is a file in their repository.
 
@@ -68,7 +73,7 @@ When the repository has no profile yet, offer to write one from this audit (type
 
 Follow [the refactor workflow](references/refactor.md). In short:
 
-- **R0 first.** Before touching calculation logic, a golden master or characterization test must pin the current behavior.
+- **R0 first.** Before touching calculation logic, a golden master or characterization test must pin the current behavior. For a long running loop that talks to external services, the pin is a set of characterization tests of the block being extracted ([R8](references/recipes.md)).
 - **One recipe per pass**, closed by the verification the recipe names, before the next one starts. Never several recipes in one go, never a big bang rewrite.
 - Preserve observable behavior unless the user explicitly asks for a change; keep a confirmed bug fix separate from the structural move.
 - Commits, branches and pushes follow the project's rules and the user's approvals.
@@ -86,7 +91,7 @@ These limits are part of the skill, not up for negotiation:
 ## References
 
 - [references/checks.md](references/checks.md): the checks K1 to K9 with Python and Rust patterns and false positive notes
-- [references/recipes.md](references/recipes.md): recipes R0 to R7, each with its verification
+- [references/recipes.md](references/recipes.md): recipes R0 to R8, each with its verification
 - [references/refactor.md](references/refactor.md): the refactor workflow (preservation target, seam, extraction, reconnecting effects, validation, report)
 - [references/pure-core.md](references/pure-core.md): what belongs in the core and how to test it
 - [references/state-and-effects.md](references/state-and-effects.md): shared state, concurrency and effect boundaries

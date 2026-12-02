@@ -2,7 +2,7 @@
 
 A profile tells later audits how this repository should be read: what kind of code it is, which checks matter most, what the scan must skip and which rules a refactor must keep. It lives in the repository at `.claude/functional-core-profile.md`, or wherever the project instructions point to one.
 
-The project instructions (`CLAUDE.md`, `AGENTS.md`) win over the profile. A profile holds judgment and method, **never measurements**: counts, sizes and line numbers go stale with the next commit. Write down *what* to measure, and measure it fresh in every audit.
+The project instructions (`CLAUDE.md`, `AGENTS.md`) win over the profile. A profile holds judgment and method, **not measurements**: counts, sizes and line numbers go stale with the next commit. Write down *what* to measure, and measure it fresh in every audit. Results of earlier audits may stay as a dated history section for orientation (commit and date in the heading); they never go into a new report unmeasured.
 
 Write or update a profile only after the user agrees.
 
@@ -20,10 +20,11 @@ Write or update a profile only after the user agrees.
 
 ## Scan
 
-    <interpreter> "${CLAUDE_PLUGIN_ROOT}/scripts/scan.py" "<repo>" --exclude <name> ...
+    <interpreter> -I -S "${CLAUDE_PLUGIN_ROOT}/scripts/scan.py" "<repo>" --exclude <name> ...
 
 - <name>: <why it is excluded: vendored copy, snapshots, generated code, analysis scripts>
-- Interpreter: <path to the project's Python, and the Windows variant>
+- Interpreter: <path to the project's Python, and the Windows variant; any Python 3.8+ for Rust only repositories>
+- <known false positives of the scan here, for example test modules it cannot recognize>
 
 ## Scope
 
@@ -48,4 +49,10 @@ Write or update a profile only after the user agrees.
 ## Rules for refactoring
 
 <runtime contracts and project rules every refactor must keep: locking, single writers, packaging, release checks, parity tests, git rules>
+
+## History (optional)
+
+### Audit <date>, commit <hash>
+
+<main findings and decisions, for orientation only; measure again before reporting>
 ```

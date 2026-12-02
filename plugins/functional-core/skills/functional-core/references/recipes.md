@@ -1,10 +1,10 @@
-# Refactoring recipes R0 to R7
+# Refactoring recipes R0 to R8
 
 Each recipe is a small step that can be verified on its own. Rules:
 
 1. **One recipe per pass.** Verify, then start the next.
 2. **Verification is part of the recipe.** Without a passing check the step is not done: roll back or find the cause.
-3. **R0 always comes first.** Before any change to calculation logic (R1 to R6) the golden master must stand. Nondeterministic output does not block it: R0 normalizes known run time fields when comparing, R6 later removes them at the source, and the same normalized master proves that behavior stayed the same.
+3. **R0 always comes first.** Before any change to calculation logic (R1 to R6, R8) the golden master must stand. Nondeterministic output does not block it: R0 normalizes known run time fields when comparing, R6 later removes them at the source, and the same normalized master proves that behavior stayed the same. A long running loop that talks to external services has no output to capture; there the pin is the characterization tests of R8, step 1.
 
 The [refactor workflow](refactor.md) frames every recipe: preservation target first, smallest seam, report at the end.
 
@@ -42,7 +42,7 @@ Chapter 13, "factoring effects": inside every function with side effects there i
 
 **When:** K1: a function reads for itself instead of receiving data.
 
-1. Move the read (file, database, network) to the start of the caller.
+1. Move the read (file, database, network) into the caller, at the place of the original call: under the same guards and in the same order relative to other effects. A read moved before a validation, an early return or a preceding write changes behavior (an invalid request that never touched storage now fails on a read). Move it earlier only after checking that the order does not matter.
 2. Pass the data as a parameter, preferably already parsed, not as a path.
 3. Continue up the call chain until the read sits at a natural shell boundary (main, worker loop, request or command handler).
 4. One read per pass.
@@ -107,9 +107,22 @@ Chapter 13, "factoring effects": inside every function with side effects there i
 
 1. Derive invariants from the domain, not from the code. Examples:
    - Partition: the sum of partial results (categories, buckets) equals the total.
-   - Permutation: the order of equivalent inputs (events with the same timestamp) does not change the result. Where FIFO applies: the order of *different* days does not matter.
+   - Permutation: the order of inputs the contract treats as interchangeable or sorts itself does not change the result. Order dependent logic (FIFO lot matching, running balances, windows) is excluded: there the order is the domain.
    - Monoid homomorphism (chapter 10.4): `f(a ++ b) == combine(f(a), f(b))` for aggregations; it exposes associativity errors and forgotten state hand overs. When it holds, the aggregation may run in blocks or in parallel (chapter 10.3).
    - Empty input: neutral result, no crash.
 2. Freeze every counterexample found as a concrete regression test.
 
 **Verify:** the properties run with the test suite; at least one partition or homomorphism invariant per aggregating core function.
+
+---
+
+## R8: Step function for a long running loop
+
+**When:** K5, K6 or K7 in a worker, event or render loop that decides inline (reconnects, rollovers, pacing, resets) between calls to external services. Type B.
+
+1. **Pin first.** Write characterization tests of the block to extract, against today's behavior: given this state and this event, the loop does this. Inject the clock already here if the block reads it.
+2. Gather the loop carried variables into one state value (struct, frozen dataclass).
+3. Extract a pure transition: `step(state, event, now) -> (next_state, actions)`. Events are what arrived (a message, a timeout, a disconnect); actions are a small ordered description of what the loop should do (subscribe, reconnect, emit, log).
+4. The loop becomes an interpreter: read the next event, call `step`, carry out the actions, keep the new state. One decision block per pass, not the whole loop at once.
+
+**Verify:** the characterization tests pass against the extracted `step`; transition tests run without the external service and with an injected clock (for example "a renewed subscription starts without old values", "at expiry the next contract is chosen"); the real loop still runs against the service or a recorded session. Name what only a live session can show.

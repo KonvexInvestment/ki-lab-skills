@@ -257,15 +257,15 @@ Pläne und Prüfprotokolle bleiben im Projekt liegen.
 
 ## Functional Core
 
-Das Plugin prüft Python- und Rust-Code darauf, wie sauber Rechenlogik von Dateien, Datenbank, Netz und Uhrzeit getrennt ist, und baut auf Wunsch in kleinen, getesteten Schritten um. Ziel ist ein reiner Rechenkern, der bei gleicher Eingabe immer dasselbe Ergebnis liefert und sich ohne Dateien oder Datenbank testen lässt, umgeben von einer dünnen Schale für alles, was mit der Außenwelt spricht. Die Prinzipien stammen aus dem Buch „Functional Programming in Scala“ von Paul Chiusano und Rúnar Bjarnason, übertragen auf das, was sich in Python und Rust auszahlt.
+Das Plugin prüft Python- und Rust-Code darauf, wie sauber Rechenlogik von Dateien, Datenbank, Netz und Uhrzeit getrennt ist, und baut auf Wunsch in kleinen, getesteten Schritten um. Ziel ist ein reiner Rechenkern, der bei gleicher Eingabe immer dasselbe Ergebnis liefert und sich ohne Dateien oder Datenbank testen lässt, umgeben von einer dünnen Schale für alles, was mit der Außenwelt spricht. Die Prinzipien stammen aus dem Buch „Functional Programming in Scala“ von Paul Chiusano und Rúnar Bjarnason, übertragen auf das, was sich in Python und Rust auszahlt. Die Technik für bestehenden Code (Golden Master, Nahtstellen, kleine Schritte) folgt Michael Feathers, „Working Effectively with Legacy Code“; der Name „Functional Core, Imperative Shell“ stammt von Gary Bernhardt.
 
 ### Ablauf
 
 1. **Orientieren.** Claude liest die Anweisungen des Projekts und, falls vorhanden, das Projektprofil. Dann ordnet Claude das Repo ein: eine Berechnung, die einmal durchläuft (etwa ein Steuerreport oder ein Backtest), oder ein Programm, das dauerhaft und parallel läuft (etwa ein Worker mit Live-Daten).
-2. **Scannen.** Ein Skript zählt Kandidaten für neun Prüfungen und nennt Beispielstellen mit Datei und Zeile. Es liest nur, führt keinen Projektcode aus und folgt keinen Verknüpfungen. In Rust zählen Kommentare, Texte in Anführungszeichen und Testmodule nicht mit.
+2. **Scannen.** Ein Skript zählt Kandidaten für neun Prüfungen und nennt Beispielstellen mit Datei und Zeile. Es liest nur, führt keinen Projektcode aus, schreibt nichts ins Repo und folgt keinen Verknüpfungen. In Rust zählen Kommentare, Texte in Anführungszeichen und Testmodule nicht mit. Gleichnamige Funktionen, die in kopierten Dateien auseinandergelaufen sind, meldet es eigens.
 3. **Prüfen und gewichten.** Claude prüft die Kandidaten am Code und ordnet sie danach, was Korrektheit und Testbarkeit am stärksten gefährdet. Stil ohne konkretes Risiko ist kein Befund.
 4. **Bericht.** Jeder Befund nennt Datei und Zeile, das verletzte Prinzip, ein konkretes Fehlerszenario und das passende Rezept. Am Ende stehen die drei besten ersten Schritte.
-5. **Umbau nur auf Wunsch.** Zuerst hält ein Golden Master das heutige Verhalten fest. Dann folgt ein Rezept nach dem anderen, jedes mit eigener Prüfung. Ein Neuschreiben im großen Wurf gibt es nicht.
+5. **Umbau nur auf Wunsch.** Zuerst hält ein Golden Master das heutige Verhalten fest, bei Schleifen, die dauerhaft laufen, Charakterisierungstests des Blocks, der herausgelöst wird. Dann folgt ein Rezept nach dem anderen, jedes mit eigener Prüfung. Ein Neuschreiben im großen Wurf gibt es nicht.
 
 ### Die neun Prüfungen
 
@@ -277,7 +277,7 @@ Das Plugin prüft Python- und Rust-Code darauf, wie sauber Rechenlogik von Datei
 | K4 | Ergebnis nur als Ausgabe statt als Rückgabewert | `print(` | `println!` |
 | K5 | Überlange Funktionen | ab 100 Zeilen | ab 100 Zeilen |
 | K6 | Uhrzeit, Zufall oder Reihenfolge im Ergebnis | `datetime.now()`, `random.` | `Utc::now()`, `rand::`, `HashMap` |
-| K7 | Geteilter veränderlicher Zustand | `global`, Modul-Dicts, Locks | `static mut`, `Mutex`, `RefCell` |
+| K7 | Geteilter veränderlicher Zustand | `global`, Modul-Dicts, Locks, Threads | `static mut`, `Mutex`, `Arc`, Kanäle |
 | K8 | Offene Strukturen statt Werttypen | rohe Dicts, `TypedDict(total=False)` | `serde_json::Value`, `HashMap<String, …>` |
 | K9 | Doppelte Logik | gleiche Funktionsrümpfe | gleiche Funktionsrümpfe |
 
@@ -295,6 +295,7 @@ Ein Treffer ist ein Kandidat, kein Befund: Ein `open(` im Lademodul ist richtig,
 | R5 | Doppelte Blöcke zu einer Funktion mit Parametern |
 | R6 | Uhrzeit, Zufall und Reihenfolge aus dem Ergebnis ziehen |
 | R7 | Property-Tests auf den reinen Kern (`hypothesis`, `proptest`) |
+| R8 | Schrittfunktion für eine dauerhaft laufende Schleife: Zustand als Wert, Entscheidung rein, Schleife führt nur aus |
 
 ### Projektprofil
 
