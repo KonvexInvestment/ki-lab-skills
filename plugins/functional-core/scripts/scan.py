@@ -51,7 +51,7 @@ from pathlib import Path
 DEFAULT_EXCLUDES = (
     "venv*", ".venv*", "env", "node_modules", "__pycache__", "site-packages",
     ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache",
-    "dist", "build", "target", ".git", "tmp", "tests", "test",
+    "dist", "build", "target", ".git", "tmp", "tests", "test", "vendor",
 )
 
 # Source files of languages the scan does not read: named in the header.
@@ -177,7 +177,7 @@ RUST_CHECKS = {
 _JS_IO_MODULES = (r"(node:)?(fs|fs/promises|child_process|net|http|https|http2|dgram|worker_threads|readline)"
                   r"|@tauri-apps/[\w/-]+|electron|axios|ws|undici|node-fetch|got|ky|better-sqlite3|sqlite3"
                   r"|pg|mysql2?|mongodb|mongoose|ioredis|redis|@prisma/client|@supabase/[\w/-]+|firebase(/[\w/-]+)?")
-JS_IO_IMPORT = (r"^\s*(import|export|\})\b.*\bfrom\s*['\"](" + _JS_IO_MODULES + r")['\"]"
+JS_IO_IMPORT = (r"^\s*(import\b|export\b|\}).*\bfrom\s*['\"](" + _JS_IO_MODULES + r")['\"]"
                 r"|^\s*import\s*['\"](" + _JS_IO_MODULES + r")['\"]"
                 r"|\b(import|require)\(\s*['\"](" + _JS_IO_MODULES + r")['\"]\s*\)")
 
@@ -257,10 +257,30 @@ def excluded(name: str, globs: tuple) -> bool:
     return any(fnmatch.fnmatchcase(name, g) for g in globs)
 
 
+def normalize_excludes(values) -> tuple:
+    """a\\b, ./a/b and a/b/ all mean a/b."""
+    out = []
+    for v in values:
+        v = v.replace("\\", "/").strip()
+        while v.startswith("./"):
+            v = v[2:]
+        v = v.rstrip("/")
+        if v:
+            out.append(v)
+    return tuple(out)
+
+
 def file_excluded(rel: str, extra: tuple) -> bool:
-    """Extra excludes also match a file name or a relative path (with /)."""
+    """Extra excludes also match a file name, or with / a relative path to a
+    file or a folder (everything below it)."""
     name = rel.rpartition("/")[2]
-    return any(fnmatch.fnmatchcase(rel if "/" in g else name, g) for g in extra)
+    for g in extra:
+        if "/" in g:
+            if fnmatch.fnmatchcase(rel, g) or fnmatch.fnmatchcase(rel, g + "/*"):
+                return True
+        elif fnmatch.fnmatchcase(name, g):
+            return True
+    return False
 
 
 def walk(root: Path, globs: tuple):
@@ -344,7 +364,8 @@ def git_files(root: Path, globs: tuple):
 
 
 def read_text(path: Path) -> str:
-    return path.read_bytes().decode("utf-8-sig", errors="replace")
+    """UTF-8 without BOM, line ends as \\n (masks look at the character before \\n)."""
+    return path.read_bytes().decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
 
 
 def read_python(path: Path) -> str:
@@ -355,9 +376,10 @@ def read_python(path: Path) -> str:
     except (SyntaxError, LookupError):
         encoding = "utf-8"
     try:
-        return data.decode(encoding, errors="replace")
+        text = data.decode(encoding, errors="replace")
     except LookupError:
-        return data.decode("utf-8", errors="replace")
+        text = data.decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n")
 
 
 def split_lines(text: str) -> list:
@@ -532,7 +554,7 @@ def rust_functions(raw: str, masked: str):
         return lo + 1
 
     for m in FN_RE.finditer(masked):
-        depth = 0
+        depth = angle = 0
         body = None
         k = m.end()
         while k < len(masked):
@@ -541,14 +563,18 @@ def rust_functions(raw: str, masked: str):
                 depth += 1
             elif ch in ")]":
                 depth -= 1
+            elif ch == "<":
+                angle += 1
+            elif ch == ">" and angle and masked[k - 1] not in "-=":
+                angle -= 1
             elif depth == 0 and ch == ";":
                 break
             elif depth == 0 and ch == "{":
                 before = masked[:k].rstrip()[-1:]
-                if before in ("<", ",", "="):
+                if angle and before in ("<", ",", "="):
                     k = match_brace(masked, k) + 1   # const generic block
                     continue
-                body = k
+                body = k                             # also after 'where T: Clone,'
                 break
             k += 1
         if body is None:
@@ -1470,6 +1496,12 @@ def mask_brace(src: str, lang: str) -> str:
                 continue
             i += 1
             continue
+        if lang == "c-cpp" and c.isdigit() and not (i > 0 and (src[i - 1].isalnum() or src[i - 1] == "_")):
+            j = i + 1                     # 1'000, 0xFF'FF: ' separates digits, no char literal
+            while j < n and (src[j].isalnum() or src[j] in "_'."):
+                j += 1
+            i = j
+            continue
         if c in "\"'":
             raw_str = lang == "dart" and i > 0 and src[i - 1] == "r"
             multiline = lang == "php"
@@ -1607,6 +1639,9 @@ def _brace_body_after(toks: Tokens, k: int, lang: str, name_i: int):
             continue
         if s in (";", "}", ")", "]"):
             return None
+        if s == "=" and t(k + 1) == "=" and lang == "swift":
+            k += 2                        # where A.Element == B.Element
+            continue
         if s == "=" and lang in ("scala", "kotlin"):
             return k + 1 if t(k + 1) == "{" else None
         if s == "=" or s == "=>":
@@ -1800,7 +1835,7 @@ def brace_functions(raw: str, masked: str, lang: str):
                             break
                         j = e
                         continue
-                    if t(j) == "[" and lang == "go":
+                    if t(j) == "[" and lang in ("go", "scala"):
                         break
                     if toks.is_id(j):
                         name = t(j)
@@ -1913,17 +1948,20 @@ def body_key(body: str, minimum: int):
 def drift_candidates(res, groups) -> list:
     """Functions with one name but different bodies across files that share
     at least one identical function: copies that may have drifted apart."""
-    shared = {frozenset(e[3] for e in g) for g in groups}
+    shared = sorted({frozenset(e[3] for e in g) for g in groups}, key=sorted)
     by_name = {}
     for name, loc, rel, digest in res.all_functions:
-        by_name.setdefault(name, []).append((rel, loc, digest))
+        if not name.startswith("<"):          # <anonymous>, <computed>: no real name
+            by_name.setdefault(name, []).append((rel, loc, digest))
     out = []
     for name, entries in sorted(by_name.items()):
+        locs = set()
         for files in shared:
             inside = [e for e in entries if e[0] in files]
             if len({e[0] for e in inside}) >= 2 and len({e[2] for e in inside}) >= 2:
-                out.append((name, sorted(e[1] for e in inside)))
-                break
+                locs.update(e[1] for e in inside)
+        if locs:
+            out.append((name, sorted(locs)))
     return out
 
 
@@ -2172,8 +2210,10 @@ def dependencies(root: Path, files: list) -> list:
             key = "dependencies" if name == "package.json" else "require"
             deps = data.get(key) if isinstance(data, dict) else None
             if isinstance(deps, dict):
-                (npm if name == "package.json" else composer).update(
-                    d for d in deps if not d.startswith(("php", "ext-")))
+                if name == "package.json":
+                    npm.update(deps)
+                else:                         # php, ext-json, lib-curl: platform, not packages
+                    composer.update(d for d in deps if "/" in d)
         elif name == "go.mod":
             for line in read_text(path).splitlines():
                 m = re.match(r"^\s*(?:require\s+)?([a-z0-9.-]+\.[a-z]+/[^\s]+)\s+v", line)
@@ -2246,7 +2286,8 @@ def main(argv=None) -> int:
     if root.is_symlink():
         link_note = f" (symbolic link to {root.resolve()})"
 
-    globs = DEFAULT_EXCLUDES + tuple(args.exclude)
+    extra = normalize_excludes(args.exclude)
+    globs = DEFAULT_EXCLUDES + tuple(g for g in extra if "/" not in g)
     wanted = ALL_LANGS if args.lang == "auto" else [args.lang]
     results = {lang: LangResult(lang) for lang in wanted}
     others = {}
@@ -2260,7 +2301,7 @@ def main(argv=None) -> int:
     else:
         files = list(walk(root, globs))
         source = "all files"
-    files = [f for f in files if not file_excluded(f[0].relative_to(root).as_posix(), tuple(args.exclude))]
+    files = [f for f in files if not file_excluded(f[0].relative_to(root).as_posix(), extra)]
     test_files = rust_test_files(root, files) if "rust" in wanted else set()
     skipped_tests = 0
     for path, ext, untracked in files:
@@ -2310,7 +2351,7 @@ def main(argv=None) -> int:
     deps = dependencies(root, files)
     for kind, names in deps:
         print(f"Dependencies ({kind}): {', '.join(names)}")
-    print("Extra excludes: " + (", ".join(args.exclude) if args.exclude else "none"))
+    print("Extra excludes: " + (", ".join(extra) if extra else "none"))
     for key, title in SECTION_TITLES:
         print(f"\n== {key}: {title} ==")
         print_section(key, active, args)
