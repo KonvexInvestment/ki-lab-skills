@@ -4,46 +4,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { REPO, WIN, tmp, repoAnlegen } from "./hilfen.mjs";
-
-const SCAN = path.join(REPO, "plugins", "functional-core", "scripts", "scan.py");
-
-function pythonFinden() {
-  const kandidaten = WIN ? [["python"], ["py", "-3"], ["python3"]] : [["python3"], ["python"]];
-  for (const [cmd, ...vorab] of kandidaten) {
-    const r = spawnSync(cmd, [...vorab, "--version"], { encoding: "utf8", windowsHide: true });
-    if (r.status === 0 && /Python 3\./.test(`${r.stdout}${r.stderr}`)) return [cmd, ...vorab];
-  }
-  throw new Error("Python 3 nicht gefunden");
-}
-
-const PY = pythonFinden();
-
-function scan(root, ...args) {
-  const r = spawnSync(PY[0], [...PY.slice(1), "-I", "-S", SCAN, root, ...args], { encoding: "utf8", windowsHide: true });
-  const lf = (t) => (t ?? "").replace(/\r\n/g, "\n");
-  return { status: r.status, out: lf(r.stdout), err: lf(r.stderr) };
-}
-
-function treffer(out, sprache, label) {
-  const block = out.split(/^\[/m).filter((b) => b.startsWith(`${sprache}]`)).join("\n");
-  assert.ok(block, `Block ${sprache} fehlt`);
-  const esc = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const m = new RegExp(`^${esc}: (\\d+) hits$`, "m").exec(block);
-  assert.ok(m, `Zeile ${label} fehlt in ${sprache}`);
-  return Number(m[1]);
-}
-
-function abschnitt(out, key) {
-  const start = out.indexOf(`== ${key}:`);
-  assert.ok(start >= 0, `${key} fehlt`);
-  const ende = out.indexOf("\n== ", start + 1);
-  return out.slice(start, ende < 0 ? undefined : ende);
-}
+import { WIN, tmp, repoAnlegen } from "./hilfen.mjs";
+import { scan, treffer, abschnitt } from "./functional-core-hilfen.mjs";
 
 const lange = (name, zeilen, sprache) =>
   sprache === "python"
@@ -261,15 +226,16 @@ test("functional-core: Verknüpfungen werden nicht verfolgt", { skip: WIN }, () 
   }
 });
 
-test("functional-core: Exit 1 ohne Ordner, Exit 2 ohne Python- oder Rust-Dateien", () => {
+test("functional-core: Exit 1 ohne Ordner, Exit 2 ohne unterstützte Quelldateien", () => {
   assert.equal(scan(path.join(tmp("leer"), "fehlt")).status, 1);
   const falsch = scan(fixture(), "--gibt-es-nicht");
   assert.equal(falsch.status, 1);
   assert.match(falsch.err, /unrecognized arguments/);
   const ohne = tmp("ohne");
-  fs.writeFileSync(path.join(ohne, "index.ts"), "export {};\n");
+  fs.writeFileSync(path.join(ohne, "bau.sh"), "echo hallo\n");
   const r = scan(ohne);
   assert.equal(r.status, 2);
-  assert.match(r.err, /No python or rust files/);
+  assert.match(r.err, /No supported source files/);
   assert.equal(scan(fixture(), "--lang", "rust").status, 0);
+  assert.equal(scan(fixture(), "--lang", "go").status, 2);
 });

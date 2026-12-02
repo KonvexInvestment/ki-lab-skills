@@ -6,7 +6,7 @@ Plugins für [Claude Code](https://claude.com/claude-code) aus dem [Konvex KI-La
 |---|---|
 | `gemini` | Gemini als zweites Code-Review vor dem Merge, nur lesend |
 | `deep-plan` | Tiefer Plan für schwere Aufgaben, vor dem Bau von Codex oder Gemini geprüft |
-| `functional-core` | Audit und Umbau von Python- und Rust-Code zu einem reinen Rechenkern, Schritt für Schritt getestet |
+| `functional-core` | Audit und Umbau von Code zu einem reinen Rechenkern, Schritt für Schritt getestet (Python, Rust, TypeScript, JavaScript und neun weitere Sprachen) |
 
 ## Gemini-Review
 
@@ -257,31 +257,37 @@ Pläne und Prüfprotokolle bleiben im Projekt liegen.
 
 ## Functional Core
 
-Das Plugin prüft Python- und Rust-Code darauf, wie sauber Rechenlogik von Dateien, Datenbank, Netz und Uhrzeit getrennt ist, und baut auf Wunsch in kleinen, getesteten Schritten um. Ziel ist ein reiner Rechenkern, der bei gleicher Eingabe immer dasselbe Ergebnis liefert und sich ohne Dateien oder Datenbank testen lässt, umgeben von einer dünnen Schale für alles, was mit der Außenwelt spricht. Die Prinzipien stammen aus dem Buch „Functional Programming in Scala“ von Paul Chiusano und Rúnar Bjarnason, übertragen auf das, was sich in Python und Rust auszahlt. Die Technik für bestehenden Code (Golden Master, Nahtstellen, kleine Schritte) folgt Michael Feathers, „Working Effectively with Legacy Code“; der Name „Functional Core, Imperative Shell“ stammt von Gary Bernhardt.
+Das Plugin prüft Code darauf, wie sauber Rechenlogik von Dateien, Datenbank, Netz und Uhrzeit getrennt ist, und baut auf Wunsch in kleinen, getesteten Schritten um. Ziel ist ein reiner Rechenkern, der bei gleicher Eingabe immer dasselbe Ergebnis liefert und sich ohne Dateien oder Datenbank testen lässt, umgeben von einer dünnen Schale für alles, was mit der Außenwelt spricht. Die Prinzipien stammen aus dem Buch „Functional Programming in Scala“ von Paul Chiusano und Rúnar Bjarnason, übertragen auf das, was sich in Sprachen ohne das Typsystem von Scala auszahlt. Die Technik für bestehenden Code (Golden Master, Nahtstellen, kleine Schritte) folgt Michael Feathers, „Working Effectively with Legacy Code“; der Name „Functional Core, Imperative Shell“ stammt von Gary Bernhardt.
 
 ### Ablauf
 
 1. **Orientieren.** Claude liest die Anweisungen des Projekts und, falls vorhanden, das Projektprofil. Dann ordnet Claude das Repo ein: eine Berechnung, die einmal durchläuft (etwa ein Steuerreport oder ein Backtest), oder ein Programm, das dauerhaft und parallel läuft (etwa ein Worker mit Live-Daten).
-2. **Scannen.** Ein Skript zählt Kandidaten für neun Prüfungen und nennt Beispielstellen mit Datei und Zeile. Es liest nur, führt keinen Projektcode aus, schreibt nichts ins Repo und folgt keinen Verknüpfungen. In Rust zählen Kommentare, Texte in Anführungszeichen und Testmodule nicht mit. Gleichnamige Funktionen, die in kopierten Dateien auseinandergelaufen sind, meldet es eigens.
+2. **Scannen.** Ein Skript zählt Kandidaten für neun Prüfungen und nennt Beispielstellen mit Datei und Zeile. Es liest nur, führt keinen Projektcode aus, schreibt nichts ins Repo und folgt keinen Verknüpfungen. Außerhalb von Python zählen Kommentare und Texte in Anführungszeichen nicht mit, in Rust auch Testmodule. Gleichnamige Funktionen, die in kopierten Dateien auseinandergelaufen sind, meldet es eigens.
 3. **Prüfen und gewichten.** Claude prüft die Kandidaten am Code und ordnet sie danach, was Korrektheit und Testbarkeit am stärksten gefährdet. Stil ohne konkretes Risiko ist kein Befund.
 4. **Bericht.** Jeder Befund nennt Datei und Zeile, das verletzte Prinzip, ein konkretes Fehlerszenario und das passende Rezept. Am Ende stehen die drei besten ersten Schritte.
 5. **Umbau nur auf Wunsch.** Zuerst hält ein Golden Master das heutige Verhalten fest, bei Schleifen, die dauerhaft laufen, Charakterisierungstests des Blocks, der herausgelöst wird. Dann folgt ein Rezept nach dem anderen, jedes mit eigener Prüfung. Ein Neuschreiben im großen Wurf gibt es nicht.
 
 ### Die neun Prüfungen
 
-| | Prüfung | Python (Beispiele) | Rust (Beispiele) |
-|---|---|---|---|
-| K1 | Dateien, Datenbank oder Netz mitten in einer Berechnung | `open(`, `sqlite3.connect`, `requests.get` | `std::fs`, `rusqlite`, `reqwest` |
-| K2 | Fehler verschluckt oder als Kontrollfluss | `except: pass`, `except Exception` | `.unwrap()`, `let _ =`, `panic!` |
-| K3 | Geldbeträge als Gleitkommazahl | `float(`, `round(x, 2)` | `f64`, `.round()` |
-| K4 | Ergebnis nur als Ausgabe statt als Rückgabewert | `print(` | `println!` |
-| K5 | Überlange Funktionen | ab 100 Zeilen | ab 100 Zeilen |
-| K6 | Uhrzeit, Zufall oder Reihenfolge im Ergebnis | `datetime.now()`, `random.` | `Utc::now()`, `rand::`, `HashMap` |
-| K7 | Geteilter veränderlicher Zustand | `global`, Modul-Dicts, Locks, Threads | `static mut`, `Mutex`, `Arc`, Kanäle |
-| K8 | Offene Strukturen statt Werttypen | rohe Dicts, `TypedDict(total=False)` | `serde_json::Value`, `HashMap<String, …>` |
-| K9 | Doppelte Logik | gleiche Funktionsrümpfe | gleiche Funktionsrümpfe |
+| | Prüfung | Python (Beispiele) | Rust (Beispiele) | TypeScript, JavaScript (Beispiele) |
+|---|---|---|---|---|
+| K1 | Dateien, Datenbank oder Netz mitten in einer Berechnung | `open(`, `sqlite3.connect`, `requests.get` | `std::fs`, `rusqlite`, `reqwest` | `fetch(`, `localStorage`, `readFileSync`, `invoke(` |
+| K2 | Fehler verschluckt oder als Kontrollfluss | `except: pass`, `except Exception` | `.unwrap()`, `let _ =`, `panic!` | leeres `catch {}`, `?? 0`, `x!` |
+| K3 | Geldbeträge als Gleitkommazahl | `float(`, `round(x, 2)` | `f64`, `.round()` | `parseFloat`, `.toFixed(` |
+| K4 | Ergebnis nur als Ausgabe statt als Rückgabewert | `print(` | `println!` | `console.log` |
+| K5 | Überlange Funktionen | ab 100 Zeilen | ab 100 Zeilen | ab 100 Zeilen |
+| K6 | Uhrzeit, Zufall oder Reihenfolge im Ergebnis | `datetime.now()`, `random.` | `Utc::now()`, `rand::`, `HashMap` | `Date.now()`, `Math.random()` |
+| K7 | Geteilter veränderlicher Zustand | `global`, Modul-Dicts, Locks, Threads | `static mut`, `Mutex`, `Arc`, Kanäle | `let` auf Modulebene, `setInterval` |
+| K8 | Offene Strukturen statt Werttypen | rohe Dicts, `TypedDict(total=False)` | `serde_json::Value`, `HashMap<String, …>` | `any`, `Record<string, …>`, `JSON.parse` |
+| K9 | Doppelte Logik | gleiche Funktionsrümpfe | gleiche Funktionsrümpfe | gleiche Funktionsrümpfe |
 
 Ein Treffer ist ein Kandidat, kein Befund: Ein `open(` im Lademodul ist richtig, dasselbe mitten in einer Steuerberechnung nicht. Gleiche Funktionen unter demselben Dateinamen in verschiedenen Ordnern meldet der Scan als wahrscheinliche Kopie des Codes, die aus der Zählung heraus sollte.
+
+### Sprachen
+
+- **Python, Rust, TypeScript, JavaScript:** Der Scan zählt alle neun Prüfungen. Die Funktionen in TypeScript und JavaScript zerlegt er so wie der TypeScript-Compiler; abgeglichen an mehr als 130.000 Funktionen aus einem großen Tauri- und React-Projekt und 305 npm-Paketen, mit gleicher Start- und Endzeile und gleichem Namen.
+- **Go, Java, Kotlin, C#, Swift, C und C++, Scala, Dart, PHP:** Der Scan misst überlange und doppelte Funktionen (K5, K9). Die übrigen Prüfungen sucht Claude dort mit den Mustern der Sprache aus dem Prüfkatalog von Hand, und der Bericht sagt, welche Zahlen von Hand stammen.
+- **Alle anderen Sprachen** (Ruby, Elixir, Haskell, Shell und weitere): Die Prinzipien und Rezepte gelten genauso, nur ohne Scan. Der Bericht nennt sie als nicht gescannt.
 
 ### Rezepte
 
@@ -294,7 +300,7 @@ Ein Treffer ist ein Kandidat, kein Befund: Ein `open(` im Lademodul ist richtig,
 | R4 | Ergebnistyp statt verschluckter Fehler |
 | R5 | Doppelte Blöcke zu einer Funktion mit Parametern |
 | R6 | Uhrzeit, Zufall und Reihenfolge aus dem Ergebnis ziehen |
-| R7 | Property-Tests auf den reinen Kern (`hypothesis`, `proptest`) |
+| R7 | Property-Tests auf den reinen Kern (`hypothesis`, `proptest`, `fast-check` und Gegenstücke in anderen Sprachen) |
 | R8 | Schrittfunktion für eine dauerhaft laufende Schleife: Zustand als Wert, Entscheidung rein, Schleife führt nur aus |
 
 ### Projektprofil
@@ -304,7 +310,7 @@ Nach dem ersten Audit bietet Claude an, ein Profil unter `.claude/functional-cor
 ### Voraussetzungen
 
 - Claude Code
-- Python 3.8 oder neuer für das Scan-Skript, auch bei reinen Rust-Repos. Es braucht nur die Standardbibliothek.
+- Python 3.8 oder neuer für das Scan-Skript, auch bei Repos ganz ohne Python-Code. Es braucht nur die Standardbibliothek.
 - Git empfohlen: In einem Git-Repo prüft der Scan nur Dateien, die Git nicht ignoriert.
 
 Läuft unter macOS, Windows und Linux.

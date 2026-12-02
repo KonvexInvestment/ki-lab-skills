@@ -23,12 +23,12 @@ Write or update a profile only after the user agrees.
     <interpreter> -I -S "${CLAUDE_PLUGIN_ROOT}/scripts/scan.py" "<repo>" --exclude <name> ...
 
 - <name>: <why it is excluded: vendored copy, snapshots, generated code, analysis scripts>
-- Interpreter: <path to the project's Python, and the Windows variant; any Python 3.8+ for Rust only repositories>
+- Interpreter: <path to the project's Python, and the Windows variant; any Python 3.8+ for repositories without Python code>
 - <known false positives of the scan here, for example test modules it cannot recognize>
 
 ## Scope
 
-<languages scanned; parts the catalog does not cover (for example a TypeScript frontend) and must be named in the report; logic mirrored in another language whose parity tests belong to every refactor>
+<languages fully scanned and languages with K5 and K9 only, whose other checks are searched by hand; parts nothing covers (for example SQL or shell scripts) that must be named in the report; logic mirrored in another language whose parity tests belong to every refactor>
 
 ## Weighting
 

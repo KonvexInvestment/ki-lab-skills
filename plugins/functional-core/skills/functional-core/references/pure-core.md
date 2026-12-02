@@ -51,6 +51,8 @@ Local lists, dicts, sets, NumPy arrays, pandas frames, `Vec`s, maps and builders
 
 **Rust commands and handlers.** The command or handler keeps authorization, managed state, database access, event emission and error translation. A domain function validates and decides from ordinary values; `Result` and enums carry rejections.
 
+**Request handlers and web services** (Go, Java, Kotlin, C#, PHP, Node). The controller or handler keeps parsing, authorization, transactions and the response; a service function that takes values and returns a decision or a plan is the core. In WordPress, hooks and `$wpdb` stay in the shell.
+
 **User interfaces.** Event handlers, hooks and render loops own calls to the backend, timers and component lifecycles. Pure normalizers, selectors, reducers and view model builders own deterministic shaping and decisions. Do not duplicate authoritative business logic in the UI just to obtain a pure function.
 
 **Mirrored logic.** When two languages or two places implement the same rule on purpose, name the reference behavior and keep numerical and rejection parity tests. An extraction that silently changes only one side is incomplete.
