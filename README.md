@@ -6,7 +6,7 @@ Plugins für [Claude Code](https://claude.com/claude-code) aus dem [Konvex KI-La
 |---|---|
 | `gemini` | Gemini als zweites Code-Review vor dem Merge, nur lesend |
 | `deep-plan` | Tiefer Plan für schwere Aufgaben, vor dem Bau von Codex oder Gemini geprüft |
-| `functional-core` | Audit und Umbau von Code zu einem reinen Rechenkern, Schritt für Schritt getestet (Python, Rust, TypeScript, JavaScript und neun weitere Sprachen) |
+| `refactoring-audit` | Audit und Umbau von Code zu einem reinen Rechenkern, Schritt für Schritt getestet (Python, Rust, TypeScript, JavaScript und neun weitere Sprachen) |
 
 ## Gemini-Review
 
@@ -255,7 +255,7 @@ Danach in Claude Code `/reload-plugins`. Deinstallation:
 
 Pläne und Prüfprotokolle bleiben im Projekt liegen.
 
-## Functional Core
+## Refactoring-Audit
 
 Das Plugin prüft Code darauf, wie sauber Rechenlogik von Dateien, Datenbank, Netz und Uhrzeit getrennt ist, und baut auf Wunsch in kleinen, getesteten Schritten um. Ziel ist ein reiner Rechenkern, der bei gleicher Eingabe immer dasselbe Ergebnis liefert und sich ohne Dateien oder Datenbank testen lässt, umgeben von einer dünnen Schale für alles, was mit der Außenwelt spricht. Die Prinzipien stammen aus dem Buch „Functional Programming in Scala“ von Paul Chiusano und Rúnar Bjarnason, übertragen auf das, was sich in Sprachen ohne das Typsystem von Scala auszahlt. Die Technik für bestehenden Code (Golden Master, Nahtstellen, kleine Schritte) folgt Michael Feathers, „Working Effectively with Legacy Code“; der Name „Functional Core, Imperative Shell“ stammt von Gary Bernhardt.
 
@@ -305,7 +305,7 @@ Ein Treffer ist ein Kandidat, kein Befund: Ein `open(` im Lademodul ist richtig,
 
 ### Projektprofil
 
-Nach dem ersten Audit bietet Claude an, ein Profil unter `.claude/functional-core-profile.md` anzulegen: Art des Repos, Interpreter, Ausschlüsse, Gewichtung der Prüfungen und Regeln, die jeder Umbau einhalten muss. Spätere Audits lesen es zuerst. Zahlen stehen nie im Profil, sie werden bei jedem Audit frisch gemessen. Die eigenen Anweisungen des Projekts (`CLAUDE.md`, `AGENTS.md`) gehen dem Profil vor.
+Nach dem ersten Audit bietet Claude an, ein Profil unter `.claude/refactoring-audit-profile.md` anzulegen: Art des Repos, Interpreter, Ausschlüsse, Gewichtung der Prüfungen und Regeln, die jeder Umbau einhalten muss. Spätere Audits lesen es zuerst. Zahlen stehen nie im Profil, sie werden bei jedem Audit frisch gemessen. Die eigenen Anweisungen des Projekts (`CLAUDE.md`, `AGENTS.md`) gehen dem Profil vor.
 
 ### Voraussetzungen
 
@@ -321,7 +321,7 @@ In Claude Code nacheinander eingeben, jeden Befehl einzeln. Der erste entfällt,
 
 ```
 /plugin marketplace add KonvexInvestment/ki-lab-skills
-/plugin install functional-core@ki-lab-skills
+/plugin install refactoring-audit@ki-lab-skills
 ```
 
 Danach die Plugins neu laden (oder Claude Code neu starten):
@@ -330,11 +330,11 @@ Danach die Plugins neu laden (oder Claude Code neu starten):
 /reload-plugins
 ```
 
-Eine Einrichtung braucht functional-core nicht.
+Eine Einrichtung braucht refactoring-audit nicht.
 
 ### Nutzung
 
-`/functional-core:functional-core` startet ein Audit des aktuellen Repos. Es genügt auch eine Bitte wie „Wo ist mein Code schwer testbar?“ oder „Mach ein Functional-Core-Audit von src/“. Der Umbau beginnt erst auf ausdrücklichen Wunsch, etwa „Setz Rezept R1 für die Funktion compute um“.
+`/refactoring-audit:refactoring-audit` startet ein Audit des aktuellen Repos. Es genügt auch eine Bitte wie „Wo ist mein Code schwer testbar?“ oder „Mach ein Refactoring-Audit von src/“. Der Umbau beginnt erst auf ausdrücklichen Wunsch, etwa „Setz Rezept R1 für die Funktion compute um“.
 
 ### Daten
 
@@ -346,19 +346,19 @@ Eine neue Fassung kommt im Terminal mit:
 
 ```bash
 claude plugin marketplace update ki-lab-skills
-claude plugin update functional-core@ki-lab-skills
+claude plugin update refactoring-audit@ki-lab-skills
 ```
 
 Danach in Claude Code `/reload-plugins`. Deinstallation:
 
 ```
-/plugin uninstall functional-core@ki-lab-skills
+/plugin uninstall refactoring-audit@ki-lab-skills
 ```
 
 Projektprofile bleiben im Projekt liegen.
 
 ## Lizenz
 
-Apache License 2.0, siehe [LICENSE](LICENSE). Teile des Gemini-Plugins sind Bearbeitungen aus [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc); die Einzelheiten stehen in [NOTICE](NOTICE). Der Rahmen am Anfang von deep-plan folgt einem Prompt, der Felix Rieseberg (Anthropic) zugeschrieben wird. Die Prüfungen von functional-core folgen den Prinzipien aus „Functional Programming in Scala“ von Paul Chiusano und Rúnar Bjarnason; aus dem Buch ist kein Text übernommen.
+Apache License 2.0, siehe [LICENSE](LICENSE). Teile des Gemini-Plugins sind Bearbeitungen aus [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc); die Einzelheiten stehen in [NOTICE](NOTICE). Der Rahmen am Anfang von deep-plan folgt einem Prompt, der Felix Rieseberg (Anthropic) zugeschrieben wird. Die Prüfungen von refactoring-audit folgen den Prinzipien aus „Functional Programming in Scala“ von Paul Chiusano und Rúnar Bjarnason; aus dem Buch ist kein Text übernommen.
 
 Dieses Projekt ist ein Angebot der Heitjan Finance GmbH (Konvex Investment) und kein Produkt von Anthropic, Google oder OpenAI.

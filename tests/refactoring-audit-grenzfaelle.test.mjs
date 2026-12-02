@@ -1,11 +1,11 @@
-// functional-core: Grenzfälle aus dem zweiten Review. rustfmt-Klauseln, Ausschlüsse als Pfad,
+// refactoring-audit: Grenzfälle aus dem zweiten Review. rustfmt-Klauseln, Ausschlüsse als Pfad,
 // mehrzeilige Importe, Windows-Zeilenenden, Zifferntrenner, Swift-where und Scala-Generics.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { repoAnlegen } from "./hilfen.mjs";
-import { scan, treffer, funktionen } from "./functional-core-hilfen.mjs";
+import { scan, treffer, funktionen } from "./refactoring-audit-hilfen.mjs";
 
 const crlf = (text) => text.replace(/\n/g, "\r\n");
 
@@ -72,7 +72,7 @@ function fixture() {
   return REPO;
 }
 
-test("functional-core Grenzfälle: Funktionsgrenzen", () => {
+test("refactoring-audit Grenzfälle: Funktionsgrenzen", () => {
   const liste = funktionen(fixture())
     .filter((f) => !f.datei.startsWith("py/"))
     .map((f) => `${f.datei}:${f.start} ${f.laenge} ${f.name}`);
@@ -88,7 +88,7 @@ test("functional-core Grenzfälle: Funktionsgrenzen", () => {
   ]);
 });
 
-test("functional-core Grenzfälle: mehrzeiliger Import, vendor und Composer-Pakete", () => {
+test("refactoring-audit Grenzfälle: mehrzeiliger Import, vendor und Composer-Pakete", () => {
   const { status, out } = scan(fixture());
   assert.equal(status, 0);
   assert.equal(treffer(out, "typescript", "I/O modules imported (wrappers defined there are I/O too)"), 1);
@@ -97,7 +97,7 @@ test("functional-core Grenzfälle: mehrzeiliger Import, vendor und Composer-Pake
 });
 
 for (const muster of ["py/a/sub/", "py\\a\\sub", "./py/a/sub"]) {
-  test(`functional-core Grenzfälle: --exclude ${muster} nimmt den Ordner heraus`, () => {
+  test(`refactoring-audit Grenzfälle: --exclude ${muster} nimmt den Ordner heraus`, () => {
     const { status, out } = scan(fixture(), "--lang", "python", "--exclude", muster);
     assert.equal(status, 0);
     assert.match(out, /^Extra excludes: py\/a\/sub$/m);

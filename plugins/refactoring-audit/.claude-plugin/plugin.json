@@ -1,5 +1,5 @@
 {
-  "name": "functional-core",
+  "name": "refactoring-audit",
   "version": "1.0.0",
   "description": "Audit und Umbau von Code zu einem reinen Rechenkern mit dünner Schale für Dateien, Datenbank, Netz und Uhrzeit: neun Prüfungen, Bericht nach Risiko, Umbau nur auf Wunsch in kleinen, getesteten Schritten. Scan für Python, Rust, TypeScript und JavaScript, Längen und Dubletten auch für Go, Java, Kotlin, C#, Swift, C, C++, Scala, Dart und PHP.",
   "author": {

@@ -1,9 +1,9 @@
 ---
-name: functional-core
-description: Audit and refactor code toward a pure functional core with a thin shell for files, databases, network and clocks, in Python, Rust, TypeScript, JavaScript, Go, Java, Kotlin, C#, Swift, C, C++, Scala, Dart or PHP. Finds I/O inside calculations, swallowed errors, money as floating point, god functions, clocks and randomness in results, shared mutable state, open data structures and duplicated logic, ranks them by risk to correctness and testability, and refactors only on request, one small verified step at a time. Use for "functional core", "audit side effects", "where is my code hard to test", "refactoring plan", "extract pure logic", "make this testable", "fp audit".
+name: refactoring-audit
+description: Audit and refactor code toward a pure functional core with a thin shell for files, databases, network and clocks, in Python, Rust, TypeScript, JavaScript, Go, Java, Kotlin, C#, Swift, C, C++, Scala, Dart or PHP. Finds I/O inside calculations, swallowed errors, money as floating point, god functions, clocks and randomness in results, shared mutable state, open data structures and duplicated logic, ranks them by risk to correctness and testability, and refactors only on request, one small verified step at a time. Use for "refactoring audit", "functional core", "audit side effects", "where is my code hard to test", "refactoring plan", "extract pure logic", "make this testable", "fp audit".
 ---
 
-# Functional core
+# Refactoring audit
 
 Two modes:
 
@@ -17,7 +17,7 @@ Speak to the user in their language. The user's own instructions (CLAUDE.md, AGE
 ## 1. Orient
 
 1. Read the project's instructions (`CLAUDE.md`, `AGENTS.md`, contributing notes): interpreter, test commands, protected directories, git rules. They are the truth about the current architecture and win over everything here.
-2. Look for a **project profile** at `.claude/functional-core-profile.md`, or wherever the project instructions point to one. It sets weighting, extra excludes, interpreter, scope and structural hypotheses ([profile format](references/profile.md)). When the profile and the project instructions disagree, the instructions win; suggest updating the profile.
+2. Look for a **project profile** at `.claude/refactoring-audit-profile.md`, or wherever the project instructions point to one. It sets weighting, extra excludes, interpreter, scope and structural hypotheses ([profile format](references/profile.md)). When the profile and the project instructions disagree, the instructions win; suggest updating the profile.
 3. Without a profile, classify each subsystem by the priorities it needs, not by how the program runs:
    - **Type A, calculation, correctness critical** (reports, tax, pricing, backtests, and pure libraries inside a larger program: values in, result out). Priorities: determinism, exact number types, result as a value, decomposition, golden master testability.
    - **Type B, long running, concurrent** (workers, threads, async tasks, servers, live data, GUIs). Priorities: effect boundaries, shared mutable state, explicit lifecycle and state transitions, visible errors.

@@ -1,4 +1,4 @@
-// Gemeinsame Hilfen der functional-core-Tests: scan.py aufrufen und die Ausgabe lesen.
+// Gemeinsame Hilfen der refactoring-audit-Tests: scan.py aufrufen und die Ausgabe lesen.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { REPO, WIN } from "./hilfen.mjs";
 
-const SCAN = path.join(REPO, "plugins", "functional-core", "scripts", "scan.py");
+const SCAN = path.join(REPO, "plugins", "refactoring-audit", "scripts", "scan.py");
 
 function pythonFinden() {
   const kandidaten = WIN ? [["python"], ["py", "-3"], ["python3"]] : [["python3"], ["python"]];

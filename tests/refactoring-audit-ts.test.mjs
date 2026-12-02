@@ -1,4 +1,4 @@
-// functional-core: scan.py zerlegt TypeScript und JavaScript in Funktionen wie der
+// refactoring-audit: scan.py zerlegt TypeScript und JavaScript in Funktionen wie der
 // TypeScript-Compiler (Startzeile, Länge, Name) und zählt die Muster ohne Kommentare,
 // Zeichenketten und Regex-Literale.
 
@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { repoAnlegen } from "./hilfen.mjs";
-import { scan, treffer, abschnitt, funktionen, zeile } from "./functional-core-hilfen.mjs";
+import { scan, treffer, abschnitt, funktionen, zeile } from "./refactoring-audit-hilfen.mjs";
 
 const RECHNUNG = `import { invoke } from '@tauri-apps/api/core'
 
@@ -122,7 +122,7 @@ function fixture() {
   return REPO_TS;
 }
 
-test("functional-core TS: Funktionen mit Startzeile, Länge und Name wie der Compiler", () => {
+test("refactoring-audit TS: Funktionen mit Startzeile, Länge und Name wie der Compiler", () => {
   const liste = funktionen(fixture()).filter((f) => f.datei === "src/rechnung.ts");
   const erwartet = [
     ["summe", "export function summe", 5],
@@ -145,7 +145,7 @@ test("functional-core TS: Funktionen mit Startzeile, Länge und Name wie der Com
   for (const f of liste) assert.equal(f.lang, "typescript");
 });
 
-test("functional-core TS: JSX mit Apostroph im Text verschiebt nichts, JavaScript getrennt", () => {
+test("refactoring-audit TS: JSX mit Apostroph im Text verschiebt nichts, JavaScript getrennt", () => {
   const alle = funktionen(fixture());
   const tsx = alle.filter((f) => f.datei === "src/Ansicht.tsx").map((f) => [f.name, f.start, f.laenge]);
   assert.deepEqual(tsx, [["Ansicht", 1, 3], ["Knopf", 5, 4], ["<anonymous>", 7, 1]]);
@@ -153,7 +153,7 @@ test("functional-core TS: JSX mit Apostroph im Text verschiebt nichts, JavaScrip
   assert.deepEqual(js, [["javascript", "lese", 3, 3], ["javascript", "<anonymous>", 9, 3]]);
 });
 
-test("functional-core TS: Muster ohne Kommentare, Zeichenketten und Regex, Code in Templates zählt", () => {
+test("refactoring-audit TS: Muster ohne Kommentare, Zeichenketten und Regex, Code in Templates zählt", () => {
   const { status, out } = scan(fixture());
   assert.equal(status, 0);
   assert.match(out, /^Languages: typescript \(5 files\), javascript \(1 files\)$/m);
@@ -171,7 +171,7 @@ test("functional-core TS: Muster ohne Kommentare, Zeichenketten und Regex, Code 
   assert.doesNotMatch(abschnitt(out, "K8"), /\[javascript\][^[]*any \(type escape\)/);
 });
 
-test("functional-core TS: K5 und K9 für TypeScript", () => {
+test("refactoring-audit TS: K5 und K9 für TypeScript", () => {
   const { out } = scan(fixture());
   assert.match(abschnitt(out, "K5"), /^\s+120\s+src\/lang\.ts:1\s+riesig$/m);
   const k9 = abschnitt(out, "K9");
@@ -180,7 +180,7 @@ test("functional-core TS: K5 und K9 für TypeScript", () => {
   assert.match(k9, /^\s+src\/b\/c\.ts:1  zwei$/m);
 });
 
-test("functional-core TS: --lang typescript lässt JavaScript aus", () => {
+test("refactoring-audit TS: --lang typescript lässt JavaScript aus", () => {
   const nur = funktionen(fixture(), "--lang", "typescript");
   assert.ok(nur.length > 0);
   assert.ok(nur.every((f) => f.lang === "typescript"));

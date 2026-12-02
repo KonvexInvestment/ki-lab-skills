@@ -1,4 +1,4 @@
-// functional-core: scan.py misst Funktionslängen (K5) und gleiche Funktionen (K9) in Go,
+// refactoring-audit: scan.py misst Funktionslängen (K5) und gleiche Funktionen (K9) in Go,
 // Java, Kotlin, C#, Swift, C und C++, Scala, Dart und PHP, ohne Kommentare, Zeichenketten,
 // Präprozessorzeilen und HTML außerhalb von PHP-Blöcken mitzuzählen.
 
@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { repoAnlegen } from "./hilfen.mjs";
-import { scan, abschnitt, funktionen } from "./functional-core-hilfen.mjs";
+import { scan, abschnitt, funktionen } from "./refactoring-audit-hilfen.mjs";
 
 const DATEIEN = {
   "main.go": `package main
@@ -143,7 +143,7 @@ function fixture() {
   return REPO_K;
 }
 
-test("functional-core Klammersprachen: Funktionen je Sprache mit Startzeile und Länge", () => {
+test("refactoring-audit Klammersprachen: Funktionen je Sprache mit Startzeile und Länge", () => {
   const liste = funktionen(fixture())
     .filter((f) => !f.datei.includes("/"))
     .map((f) => `${f.lang} ${f.datei}:${f.start} ${f.laenge} ${f.name}`);
@@ -173,7 +173,7 @@ test("functional-core Klammersprachen: Funktionen je Sprache mit Startzeile und 
   ]);
 });
 
-test("functional-core Klammersprachen: Kopf, K5, K9 und Hinweis auf Handsuche", () => {
+test("refactoring-audit Klammersprachen: Kopf, K5, K9 und Hinweis auf Handsuche", () => {
   const { status, out } = scan(fixture());
   assert.equal(status, 0);
   assert.match(out, /^Languages: go \(2 files, K5 and K9 only\), java \(3 files, K5 and K9 only\), kotlin \(1 files, K5 and K9 only\), csharp \(1 files, K5 and K9 only\), swift \(1 files, K5 and K9 only\), c-cpp \(1 files, K5 and K9 only\), scala \(1 files, K5 and K9 only\), dart \(1 files, K5 and K9 only\), php \(1 files, K5 and K9 only\)$/m);
@@ -242,7 +242,7 @@ protocol P {
 `,
 };
 
-test("functional-core Klammersprachen: Operatoren, Objective-C, #if-Zweige und Swift-Eigenschaften", () => {
+test("refactoring-audit Klammersprachen: Operatoren, Objective-C, #if-Zweige und Swift-Eigenschaften", () => {
   const liste = funktionen(repoAnlegen(SONDERFAELLE)).map((f) => `${f.datei}:${f.start} ${f.laenge} ${f.name}`);
   assert.deepEqual(liste, [
     "neu/Werte.swift:6 1 doppelt",
@@ -259,7 +259,7 @@ test("functional-core Klammersprachen: Operatoren, Objective-C, #if-Zweige und S
   ]);
 });
 
-test("functional-core Klammersprachen: --lang wählt eine Sprache", () => {
+test("refactoring-audit Klammersprachen: --lang wählt eine Sprache", () => {
   const nur = funktionen(fixture(), "--lang", "swift");
   assert.deepEqual(nur.map((f) => f.name), ["summe", "init", "doppelt"]);
 });

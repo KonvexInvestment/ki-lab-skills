@@ -1,4 +1,4 @@
-// functional-core: scan.py zählt Kandidaten in Python und Rust richtig, lässt Kommentare,
+// refactoring-audit: scan.py zählt Kandidaten in Python und Rust richtig, lässt Kommentare,
 // Literale, Testmodule, ausgeschlossene und ignorierte Ordner sowie Verknüpfungen aus und
 // endet mit festen Exitcodes.
 
@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { WIN, tmp, repoAnlegen } from "./hilfen.mjs";
-import { scan, treffer, abschnitt } from "./functional-core-hilfen.mjs";
+import { scan, treffer, abschnitt } from "./refactoring-audit-hilfen.mjs";
 
 const lange = (name, zeilen, sprache) =>
   sprache === "python"
@@ -112,7 +112,7 @@ function fixture() {
   return REPO_PY;
 }
 
-test("functional-core: alle Abschnitte, Exit 0, Abschlusszeile", () => {
+test("refactoring-audit: alle Abschnitte, Exit 0, Abschlusszeile", () => {
   const { status, out } = scan(fixture());
   assert.equal(status, 0);
   for (const k of ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8", "K9"]) abschnitt(out, k);
@@ -123,7 +123,7 @@ test("functional-core: alle Abschnitte, Exit 0, Abschlusszeile", () => {
   assert.match(out, /^Not scanned: none$/m);
 });
 
-test("functional-core: Python-Muster wie grep, ohne tests, venv und ignorierte Ordner", () => {
+test("refactoring-audit: Python-Muster wie grep, ohne tests, venv und ignorierte Ordner", () => {
   const { out } = scan(fixture());
   assert.equal(treffer(out, "python", "open("), 1);
   // json.loads parst nur einen Text im Speicher und zählt nicht
@@ -141,7 +141,7 @@ test("functional-core: Python-Muster wie grep, ohne tests, venv und ignorierte O
   assert.equal(treffer(out, "python", "module level dict/list"), 2);
 });
 
-test("functional-core: --all-files nimmt ignorierte Ordner mit, Ausschlüsse bleiben", () => {
+test("refactoring-audit: --all-files nimmt ignorierte Ordner mit, Ausschlüsse bleiben", () => {
   const { out } = scan(fixture(), "--all-files");
   assert.match(out, /^Files: all files$/m);
   assert.equal(treffer(out, "python", "open("), 2);
@@ -150,7 +150,7 @@ test("functional-core: --all-files nimmt ignorierte Ordner mit, Ausschlüsse ble
   assert.match(mitAusschluss, /^Extra excludes: ignor\*$/m);
 });
 
-test("functional-core: Rust ohne Kommentare, Literale, use-Zeilen, Testmodule und target", () => {
+test("refactoring-audit: Rust ohne Kommentare, Literale, use-Zeilen, Testmodule und target", () => {
   const { out } = scan(fixture());
   // src/beweis.rs ist ein Testmodul in eigener Datei (mod beweis; in main.rs)
   assert.equal(treffer(out, "rust", ".unwrap()"), 1);
@@ -164,7 +164,7 @@ test("functional-core: Rust ohne Kommentare, Literale, use-Zeilen, Testmodule un
   assert.match(out, /src\/lib\.rs:11: let text = std::fs::read_to_string\(path\)\.unwrap\(\);/);
 });
 
-test("functional-core: K5 misst Python und Rust, überspringt Deklarationen", () => {
+test("refactoring-audit: K5 misst Python und Rust, überspringt Deklarationen", () => {
   const { out } = scan(fixture());
   const k5 = abschnitt(out, "K5");
   assert.match(k5, /^\s+120\s+long\.py:1\s+big$/m);
@@ -184,7 +184,7 @@ test("functional-core: K5 misst Python und Rust, überspringt Deklarationen", ()
   assert.doesNotMatch(k5kurz, /\bt$/m);
 });
 
-test("functional-core: K9 findet gleiche Rümpfe und erkennt Kopien", () => {
+test("refactoring-audit: K9 findet gleiche Rümpfe und erkennt Kopien", () => {
   const k9 = abschnitt(scan(fixture()).out, "K9");
   assert.match(k9, /5 lines, 2 places {2}\(same file name in different folders: probably a copy, consider --exclude\)\n\s+a\/helpers\.py:1 {2}norm\n\s+b\/helpers\.py:1 {2}norm/);
   assert.match(k9, /5 lines, 2 places\n\s+src\/lib\.rs:26 {2}one\n\s+src\/lib\.rs:34 {2}two/);
@@ -194,14 +194,14 @@ test("functional-core: K9 findet gleiche Rümpfe und erkennt Kopien", () => {
   assert.match(k9, /possible drift\):\n {2}label: a\/helpers\.py:8, b\/helpers\.py:8/);
 });
 
-test("functional-core: --exclude nimmt auch Dateinamen und Pfade", () => {
+test("refactoring-audit: --exclude nimmt auch Dateinamen und Pfade", () => {
   const k9 = abschnitt(scan(fixture(), "--exclude", "a/helpers.py").out, "K9");
   assert.doesNotMatch(k9, /helpers\.py/);
   const k1 = scan(fixture(), "--exclude", "calc.py").out;
   assert.equal(treffer(k1, "python", "open("), 0);
 });
 
-test("functional-core: unversionierte Quelldateien stehen im Kopf", () => {
+test("refactoring-audit: unversionierte Quelldateien stehen im Kopf", () => {
   const dir = repoAnlegen({ "calc.py": "open('x')\n" });
   fs.writeFileSync(path.join(dir, "neu.py"), "open('y')\n");
   const { out } = scan(dir);
@@ -209,11 +209,11 @@ test("functional-core: unversionierte Quelldateien stehen im Kopf", () => {
   assert.match(out, /^Commit: [0-9a-f]+, 1 untracked source file\(s\) scanned, counts include them$/m);
 });
 
-test("functional-core: gleiche Eingabe, gleiche Ausgabe", () => {
+test("refactoring-audit: gleiche Eingabe, gleiche Ausgabe", () => {
   assert.equal(scan(fixture()).out, scan(fixture()).out);
 });
 
-test("functional-core: Verknüpfungen werden nicht verfolgt", { skip: WIN }, () => {
+test("refactoring-audit: Verknüpfungen werden nicht verfolgt", { skip: WIN }, () => {
   const dir = repoAnlegen({ "calc.py": "open('x')\n" });
   const fremd = tmp("fremd");
   fs.writeFileSync(path.join(fremd, "geheim.py"), "open('y')\nopen('z')\n");
@@ -226,7 +226,7 @@ test("functional-core: Verknüpfungen werden nicht verfolgt", { skip: WIN }, () 
   }
 });
 
-test("functional-core: Exit 1 ohne Ordner, Exit 2 ohne unterstützte Quelldateien", () => {
+test("refactoring-audit: Exit 1 ohne Ordner, Exit 2 ohne unterstützte Quelldateien", () => {
   assert.equal(scan(path.join(tmp("leer"), "fehlt")).status, 1);
   const falsch = scan(fixture(), "--gibt-es-nicht");
   assert.equal(falsch.status, 1);

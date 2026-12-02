@@ -1,6 +1,6 @@
 # Project profile
 
-A profile tells later audits how this repository should be read: what kind of code it is, which checks matter most, what the scan must skip and which rules a refactor must keep. It lives in the repository at `.claude/functional-core-profile.md`, or wherever the project instructions point to one.
+A profile tells later audits how this repository should be read: what kind of code it is, which checks matter most, what the scan must skip and which rules a refactor must keep. It lives in the repository at `.claude/refactoring-audit-profile.md`, or wherever the project instructions point to one.
 
 The project instructions (`CLAUDE.md`, `AGENTS.md`) win over the profile. A profile holds judgment and method, **not measurements**: counts, sizes and line numbers go stale with the next commit. Write down *what* to measure, and measure it fresh in every audit. Results of earlier audits may stay as a dated history section for orientation (commit and date in the heading); they never go into a new report unmeasured.
 
@@ -9,7 +9,7 @@ Write or update a profile only after the user agrees.
 ## Template
 
 ```markdown
-# functional-core profile: <repository>
+# refactoring-audit profile: <repository>
 
 **Recognized by:** <files or folders that identify the repo, not its path>
 

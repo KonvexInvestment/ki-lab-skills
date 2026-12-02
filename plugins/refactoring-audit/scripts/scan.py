@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""functional-core candidate scan (read only).
+"""refactoring-audit candidate scan (read only).
 
 Usage:
   scan.py <repo> [--lang auto|LANG] [--exclude NAME ...] [--min-lines N]
@@ -2256,7 +2256,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main(argv=None) -> int:
-    ap = _Parser(description="functional-core candidate scan (read only)")
+    ap = _Parser(description="refactoring-audit candidate scan (read only)")
     ap.add_argument("root", type=Path)
     ap.add_argument("--lang", choices=["auto", *ALL_LANGS], default="auto")
     ap.add_argument("--exclude", action="append", default=[], metavar="NAME",
@@ -2340,7 +2340,7 @@ def main(argv=None) -> int:
                 print(f"{r.lang}\t{rel}\t{start}\t{length}\t{name}")
         return 0
 
-    print(f"functional-core scan: {root}{link_note}")
+    print(f"refactoring-audit scan: {root}{link_note}")
     print(f"Commit: {git_state(root, sum(r.untracked for r in active))}")
     print(f"Files: {source}")
     print("Languages: " + ", ".join(
