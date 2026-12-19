@@ -1,0 +1,4 @@
+interface:
+  display_name: "Opus-Review"
+  short_description: "Opus 5.5 mit xhigh oder optional Fable 5.2 mit high"
+  default_prompt: "Nutze $opus-review für meine aktuellen Änderungen. Prüfe die Befunde, behebe bestätigte Fehler und lasse die Korrekturen in einer zweiten Runde überprüfen."

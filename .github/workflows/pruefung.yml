@@ -41,6 +41,9 @@ jobs:
           "$PY" -m venv "$RUNNER_TEMP/venv"
           echo "GEMINI_TEST_VENV=$RUNNER_TEMP/venv" >> "$GITHUB_ENV"
 
+      - name: Opus-Review ohne Konto oder Modellaufruf prüfen
+        run: python -B plugins/opus-review/skills/opus-review/scripts/test_review.py
+
       - name: Tests mit Pyodide-Ausbruchsprobe
         env:
           GEMINI_TEST_PYODIDE: "1"

@@ -1,12 +1,25 @@
 # Konvex KI-Lab Skills
 
-Plugins für [Claude Code](https://claude.com/claude-code) aus dem [Konvex KI-Lab](https://konvexinvestment.de/ki-lab/). Jedes Plugin lässt sich einzeln installieren.
+Skills für [Claude Code](https://claude.com/claude-code) und Codex aus dem [Konvex KI-Lab](https://konvexinvestment.de/ki-lab/). Alle Erweiterungen lassen sich einzeln installieren.
 
 | Plugin | Zweck |
 |---|---|
+| [`opus-review`](plugins/opus-review/) | Opus 5.5 mit `xhigh` prüft Git-Änderungen in Codex oder Claude Code. Auf Wunsch übernimmt Fable 5.2 mit `high`. |
 | `gemini` | Gemini als zweites Code-Review vor dem Merge, nur lesend |
 | `deep-plan` | Tiefer Plan für schwere Aufgaben, vor dem Bau von Codex oder Gemini geprüft |
 | `refactoring-audit` | Audit und Umbau von Code zu einem reinen Rechenkern, Schritt für Schritt getestet (Python, Rust, TypeScript, JavaScript und neun weitere Sprachen) |
+
+## Opus-Review
+
+Ein Beispiel aus der Chartsoftware. Ein Volumen von null ist ein gültiger Messwert. Nur bei fehlenden Angaben soll ein Ersatzwert erscheinen. Eine scheinbar harmlose Vereinfachung im Code kann beides verwechseln. In einem Test fanden Opus und Fable diesen Fehler unabhängig voneinander und bestätigten in der zweiten Runde die Korrektur.
+
+**In Codex installieren** mit diesem Auftrag an den Skill-Installer.
+
+```text
+$skill-installer Installiere https://github.com/KonvexInvestment/ki-lab-skills/tree/main/plugins/opus-review/skills/opus-review
+```
+
+Für eine Prüfung genügt anschließend `$opus-review Prüfe die aktuellen Änderungen.` Für Fable genügt der Zusatz „mit Fable 5.2“. In Claude Code erfolgt die Installation über den Marketplace. [Installation, Beispiele und Datenübertragung](plugins/opus-review/README.md).
 
 ## Gemini-Review
 

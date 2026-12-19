@@ -1,0 +1,12 @@
+{
+  "name": "opus-review",
+  "version": "1.0.0",
+  "description": "Zweite Codeprüfung für Codex und Claude Code. Opus 5.5 mit xhigh oder auf Wunsch Fable 5.2 mit high prüft ausgewählte Git-Änderungen und nach einer Korrektur jeden Befund erneut.",
+  "author": {
+    "name": "Konvex Investment",
+    "url": "https://konvexinvestment.de/ki-lab/"
+  },
+  "homepage": "https://github.com/KonvexInvestment/ki-lab-skills",
+  "repository": "https://github.com/KonvexInvestment/ki-lab-skills",
+  "license": "Apache-2.0"
+}
