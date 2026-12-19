@@ -5,7 +5,7 @@
     "url": "https://konvexinvestment.de/ki-lab/"
   },
   "metadata": {
-    "description": "Skills für Claude Code aus dem Konvex KI-Lab."
+    "description": "Skills für Claude Code und Codex aus dem Konvex KI-Lab."
   },
   "plugins": [
     {
@@ -24,6 +24,12 @@
       "name": "refactoring-audit",
       "source": "./plugins/refactoring-audit",
       "description": "Audit und Umbau von Code zu einem reinen Rechenkern, Schritt für Schritt getestet (Python, Rust, TypeScript, JavaScript und neun weitere Sprachen).",
+      "version": "1.0.0"
+    },
+    {
+      "name": "opus-review",
+      "source": "./plugins/opus-review",
+      "description": "Zweite Codeprüfung für Codex und Claude Code. Opus 5.5 mit xhigh oder auf Wunsch Fable 5.2 mit high prüft ausgewählte Git-Änderungen und nach einer Korrektur jeden Befund erneut.",
       "version": "1.0.0"
     }
   ]
